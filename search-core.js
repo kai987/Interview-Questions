@@ -8,15 +8,44 @@ export function escapeHtml(value) {
   }[char]));
 }
 
-export function matches(item, query) {
-  const needle = normalize(query);
-  if (!needle) return true;
+const versionLabels = new Map([['short', '結論'], ['standard', '標準'], ['full', '深掘り']]);
+
+// Include the original answer when no selectable version (including fallbacks) displays it.
+export function answerOptions(item) {
   const variants = item.answerVariants;
-  const answers = variants && typeof variants === 'object' && !Array.isArray(variants)
-    ? Object.values(variants).filter(value => typeof value === 'string') : [];
-  const fields = [item.question, item.questionZh, item.answer, ...answers, item.outline,
-    ...(Array.isArray(item.tags) ? item.tags : [])];
-  return normalize(fields.filter(value => typeof value === 'string').join(' ')).includes(needle);
+  if (!variants || typeof variants !== 'object' || Array.isArray(variants)) return [];
+  const keys = Object.keys(variants).filter(key => typeof variants[key] === 'string' && variants[key]);
+  if (!keys.length) return [];
+  const options = [...new Set([...versionLabels.keys(), ...keys])].map(key => ({
+    key, label: versionLabels.get(key) || key, text: variants[key] || item.answer || ''
+  }));
+  if (item.answer && !options.some(option => option.text === item.answer)) {
+    let key = 'original';
+    while (Object.hasOwn(variants, key)) key += '_';
+    options.push({ key, label: '元の回答', text: item.answer });
+  }
+  return options;
+}
+
+export function findMatch(item, query, preferred = 'full') {
+  const needle = normalize(query);
+  if (!needle) return null;
+  const hit = text => typeof text === 'string' && normalize(text).includes(needle);
+  if (hit(item.question)) return { field: 'question', label: '質問', text: item.question };
+  if (hit(item.questionZh)) return { field: 'translation', label: '中国語訳', text: item.questionZh };
+
+  const options = answerOptions(item);
+  const selected = options.find(option => option.key === preferred);
+  const answer = selected && hit(selected.text) ? selected : options.find(option => hit(option.text));
+  if (answer) return { field: 'answer', variant: answer.key, label: answer.label, text: answer.text };
+  if (hit(item.answer)) return { field: 'answer', label: '回答例', text: item.answer };
+  if (hit(item.outline)) return { field: 'outline', label: 'キーワード', text: item.outline };
+  const tag = Array.isArray(item.tags) && item.tags.find(hit);
+  return tag ? { field: 'tag', label: 'タグ', text: tag } : null;
+}
+
+export function matches(item, query) {
+  return !normalize(query) || Boolean(findMatch(item, query));
 }
 
 const segmenter = typeof Intl !== 'undefined' && typeof Intl.Segmenter === 'function'
@@ -88,4 +117,19 @@ export function highlight(value, query) {
     cursor = end;
   }
   return html + escapeHtml(text.slice(cursor));
+}
+
+// Build the excerpt from original characters, even when NFKC changes their width or count.
+export function matchExcerpt(text, query) {
+  const needle = normalize(query);
+  const { normalized, ranges } = normalizedRanges(text);
+  const offset = normalized.indexOf(needle);
+  if (!needle || offset < 0) return '';
+  const start = ranges[offset].start;
+  const end = ranges[offset + needle.length - 1].end;
+  const left = ranges[Math.max(0, offset - 16)].start;
+  const right = ranges[Math.min(ranges.length - 1, offset + needle.length - 1 + 24)].end;
+  return (left > 0 ? '…' : '') + escapeHtml(text.slice(left, start))
+    + '<mark>' + escapeHtml(text.slice(start, end)) + '</mark>'
+    + escapeHtml(text.slice(end, right)) + (right < text.length ? '…' : '');
 }

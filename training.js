@@ -340,11 +340,22 @@
       const practiced = loadIdSet('interview-practiced');
       return ids.filter(id => !practiced.has(id));
     }
-    if (source === 'review') return ids.filter(id => {
-      const last = Date.parse(history[id] || '');
-      const days = mastery[id] === 'confident' ? 7 : mastery[id] === 'okay' ? 3 : 1;
-      return !Number.isFinite(last) || Date.now() - last >= days * 86400000;
-    });
+    if (source === 'review') {
+      const now = Date.now();
+      const practiced = loadIdSet('interview-practiced');
+      const due = [];
+      for (const id of ids) {
+        if (!practiced.has(id)) continue;
+        const state = window.InterviewPrivateStore?.getState?.(id);
+        const last = Date.parse(state?.last_practiced_at || history[id] || '');
+        const level = state?.mastery ?? mastery[id];
+        const days = level === 'confident' ? 7 : level === 'okay' ? 3 : 1;
+        const dueAt = last + days * 86400000;
+        if (dueAt <= now) due.push({ id, days, dueAt, learning: level === 'learning' });
+      }
+      due.sort((a, b) => Number(b.learning) - Number(a.learning) || a.days - b.days || a.dueAt - b.dueAt);
+      return due.map(entry => entry.id);
+    }
     return ids;
   }
 
@@ -489,7 +500,7 @@
       showToast(source === 'favorites' ? '重点問題がまだありません' : source === 'review' ? '今日の復習は完了しています' : '対象になる未練習問題がありません');
       return;
     }
-    beginSession(shuffledSample(candidates, 10));
+    beginSession(source === 'review' ? candidates.slice(0, 10) : shuffledSample(candidates, 10));
   }
 
   document.getElementById('normalModeButton')?.addEventListener('click', () => { if (randomIds) clearRandomPractice({ discard: false }); });

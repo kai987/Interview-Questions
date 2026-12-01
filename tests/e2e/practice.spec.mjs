@@ -97,3 +97,55 @@ test('sync success disappears after 2.5 seconds while errors remain retryable', 
   await page.clock.fastForward(2600);
   await expect(banner).toBeHidden();
 });
+
+test('review selects at most ten due questions, weakest first, while remaining still includes new questions', async ({ page, app }) => {
+  const now = new Date('2026-12-01T12:00:00Z');
+  await page.clock.setFixedTime(now);
+  const ago = days => new Date(now.getTime() - days * 86400000).toISOString();
+  const rows = Array.from({ length: 17 }, (_, i) => ({
+    id: 301 + i, sort_order: i + 1, question: '練習問題 ' + (i + 1), category: i === 16 ? '逆質問' : '基本質問'
+  }));
+  app.addSet({ id: 2, slug: 'review-order', company: '復習用', position: 'SE' }, rows);
+  for (let id = 301; id < 311; id++) {
+    app.setRemoteState({ question_id: id, practiced: true, mastery: 'okay', last_practiced_at: ago(3 + id - 301) });
+  }
+  app.setRemoteState({ question_id: 311, practiced: true, mastery: 'confident', last_practiced_at: ago(6) });
+  app.setRemoteState({ question_id: 312, practiced: true, mastery: 'learning', last_practiced_at: ago(1) });
+  app.setRemoteState({ question_id: 313, practiced: true, mastery: 'learning', last_practiced_at: ago(2) });
+  app.setRemoteState({ question_id: 314, practiced: true, mastery: 'learning', last_practiced_at: null });
+  app.setRemoteState({ question_id: 315, practiced: true, mastery: 'learning', last_practiced_at: ago(0.99) });
+  app.setRemoteState({ question_id: 317, practiced: true, mastery: 'learning', last_practiced_at: ago(20) });
+  await page.goto('/?set=2');
+  await expect(page.locator('#q-301 .training-workbench')).toBeAttached();
+  await page.locator('#randomSource').selectOption('review');
+  await page.locator('#randomPracticeButton').click();
+  const panel = page.locator('.practice-session:not(.practice-resume)');
+  await expect(panel).toContainText('1 / 10問');
+  for (const id of [313, 312, 310, 309, 308, 307, 306, 305, 304, 303]) {
+    await expect(page.locator('.qa-card:visible')).toHaveAttribute('id', 'q-' + id);
+    await panel.locator('[data-session-action="skip"]').click();
+  }
+  await panel.locator('[data-session-action="exit"]').click();
+  await page.locator('#randomSource').selectOption('remaining');
+  await page.locator('#randomPracticeButton').click();
+  await expect(page.locator('.qa-card:visible')).toHaveAttribute('id', 'q-316');
+});
+
+test('new questions stay out of review and a manually practiced question becomes due after one day', async ({ page, app }) => {
+  const now = new Date('2026-12-01T12:00:00Z');
+  await page.clock.setFixedTime(now);
+  await app.open();
+  await page.locator('#randomSource').selectOption('review');
+  await page.locator('#randomPracticeButton').click();
+  await expect(page.locator('.practice-session:not(.practice-resume)')).toBeHidden();
+  await page.locator('#q-2 [data-practiced-id]').click();
+  await expect(page.locator('.sync-banner')).toHaveAttribute('data-state', 'synced');
+  await page.reload();
+  await expect(page.locator('#q-2 [data-practiced-id]')).toHaveAttribute('aria-pressed', 'true');
+  await page.locator('#randomSource').selectOption('review');
+  await page.locator('#randomPracticeButton').click();
+  await expect(page.locator('.practice-session:not(.practice-resume)')).toBeHidden();
+  await page.clock.setFixedTime(new Date(now.getTime() + 86400000));
+  await page.locator('#randomPracticeButton').click();
+  await expect(page.locator('.qa-card:visible')).toHaveAttribute('id', 'q-2');
+});

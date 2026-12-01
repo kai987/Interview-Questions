@@ -45,7 +45,10 @@
   function enhance() {
     root.querySelectorAll('.qa-card').forEach(card => {
       const item = byId.get(Number(card.id.slice(2)));
-      if (!item?.answerVariants?.short) return;
+      if (!item) return;
+      const options = window.InterviewSearch?.answerOptions?.(item)
+        ?? (item.answerVariants?.short ? Object.entries(labels).map(([key, label]) => ({ key, label })) : []);
+      if (!options.length) return;
       if (card.querySelector('.answer-length-control')) { updateDurations(card, item); return; }
       const toolbar = card.querySelector('.qa-toolbar');
       if (!toolbar) return;
@@ -53,7 +56,7 @@
       controls.className = 'answer-length-control';
       controls.setAttribute('role', 'group');
       controls.setAttribute('aria-label', '回答例の長さ');
-      for (const [value, label] of Object.entries(labels)) {
+      for (const { key: value, label } of options) {
         const button = document.createElement('button');
         button.type = 'button'; button.className = 'training-action';
         const name = document.createElement('span'); name.className = 'answer-length-label'; name.textContent = label;
