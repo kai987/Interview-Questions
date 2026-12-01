@@ -18,7 +18,7 @@
   const remainingCount = document.getElementById('remainingCount');
   const readingSizeButtons = [...document.querySelectorAll('[data-reading-size]')];
   const preferences = window.InterviewStorage.preferences;
-  const { escapeHtml, highlight, matches } = window.InterviewSearch;
+  const { escapeHtml, highlight, matches, findMatch, matchExcerpt } = window.InterviewSearch;
 
   let activeCategory = 'all';
   let currentQuery = '';
@@ -118,6 +118,10 @@
     requestAnimationFrame(syncScrollCategory);
   }
 
+  function questionNumber(item) {
+    return 'Q' + String(item.number).padStart(2, '0');
+  }
+
   function renderCard(item) {
     const query = currentQuery.trim();
     const favorite = favoriteIds.has(item.id);
@@ -127,7 +131,7 @@
     return `
       <details class="qa-card ${favorite ? 'is-favorite' : ''} ${practiced ? 'is-practiced' : ''} ${revealed ? 'practice-revealed' : ''}" id="q-${item.id}" ${open}>
         <summary>
-          <span class="qa-index">${String(item.id).padStart(2, '0')}</span>
+          <span class="qa-index">${questionNumber(item)}</span>
           <span class="qa-question"><strong>${highlight(item.question, query)}</strong><small>${highlight(item.questionZh || '', query)}</small></span>
           <span class="qa-state-actions">
             <button class="state-button favorite-button ${favorite ? 'is-active' : ''}" type="button" data-favorite-id="${item.id}" aria-pressed="${favorite}" title="重点問題に追加">
@@ -156,24 +160,47 @@
   function renderSuggestions() {
     const query = currentQuery.trim();
     if (!query) { suggestions.hidden = true; suggestions.innerHTML = ''; activeSuggestion = -1; return; }
-    const candidates = data.filter(item => matches(item, query)).slice(0, 8);
-    if (!candidates.length) { suggestions.hidden = false; suggestions.innerHTML = `<div class="suggestion" aria-disabled="true"><span class="suggestion__question">一致する質問がありません</span></div>`; return; }
+    const candidates = [];
+    for (const item of data) {
+      const match = findMatch(item, query, window.InterviewAnswers?.selected(item));
+      if (!match) continue;
+      const index = candidates.length;
+      const excerpt = match.field === 'question' || (practiceMode && !revealedIds.has(item.id))
+        ? '' : `<span class="suggestion__excerpt">${matchExcerpt(match.text, query)}</span>`;
+      candidates.push(`<button class="suggestion" type="button" role="option" data-suggestion-id="${item.id}" aria-selected="${index === activeSuggestion}">
+        <span class="suggestion__meta"><span>${questionNumber(item)}</span><span>${escapeHtml(item.category)}</span><span>${escapeHtml(match.label)}で一致</span></span>
+        <span class="suggestion__question">${highlight(item.question, query)}</span>${excerpt}</button>`);
+      if (candidates.length === 8) break;
+    }
+    suggestions.innerHTML = candidates.join('') || '<div class="suggestion" aria-disabled="true">一致する質問がありません</div>';
     suggestions.hidden = false;
-    suggestions.innerHTML = candidates.map((item, index) => `<button class="suggestion" type="button" role="option" data-suggestion-id="${item.id}" aria-selected="${index === activeSuggestion}"><span class="suggestion__meta"><span>Q${String(item.id).padStart(2, '0')}</span><span>${escapeHtml(item.category)}</span></span><span class="suggestion__question">${highlight(item.question, query)}</span></button>`).join('');
   }
 
   function selectSuggestion(id) {
     const item = data.find(entry => entry.id === Number(id));
     if (!item) return;
-    activeCategory = 'all'; searchInput.value = ''; currentQuery = ''; suggestions.hidden = true; renderQuestions();
-    requestAnimationFrame(() => {
-      const card = document.getElementById(`q-${item.id}`);
-      if (card) {
-        if (!practiceMode) card.open = true;
-        card.scrollIntoView({ behavior: 'smooth', block: 'start' });
-        card.classList.remove('flash'); void card.offsetWidth; card.classList.add('flash');
+    const match = findMatch(item, currentQuery, window.InterviewAnswers?.selected(item));
+    const card = document.getElementById(`q-${item.id}`);
+    if (!card || !match) return;
+    activeSuggestion = -1;
+    suggestions.hidden = true;
+    card.open = true;
+    if (match.field === 'translation' && practiceMode) card.classList.add('show-matched-translation');
+    if (['answer', 'outline', 'tag'].includes(match.field)) {
+      if (practiceMode && !revealedIds.has(item.id)) card.querySelector('[data-reveal-id]')?.click();
+      const version = [...card.querySelectorAll('[data-answer-length]')].find(button => button.dataset.answerLength === match.variant);
+      if (version) version.click();
+      else {
+        const view = match.field === 'outline' ? 'outline' : 'full';
+        document.querySelector(`[data-toggle-group="answer"][data-toggle-value="${view}"]`)?.click();
       }
-    });
+    }
+    const selectors = { question: '.qa-question strong', translation: '.qa-question small', answer: '.answer-text', outline: '.answer-outline', tag: '.tags' };
+    const section = card.querySelector(selectors[match.field]);
+    const target = section?.querySelector('mark') || section || card.querySelector('summary');
+    target.tabIndex = -1;
+    target.focus({ preventScroll: true });
+    target.scrollIntoView({ behavior: 'smooth', block: 'center' });
   }
 
   function getJapaneseVoice() {
@@ -267,7 +294,11 @@
   }
 
   searchInput.addEventListener('input', event => { currentQuery = event.target.value; activeCategory = 'all'; activeSuggestion = -1; scrollActiveCategory = null; renderQuestions(); renderSuggestions(); });
+  searchInput.addEventListener('focus', () => { activeSuggestion = -1; renderSuggestions(); });
   searchInput.addEventListener('keydown', event => {
+    if (event.isComposing) return;
+    if (suggestions.hidden && ['ArrowDown', 'ArrowUp'].includes(event.key)) renderSuggestions();
+    if (suggestions.hidden) return;
     const buttons = [...suggestions.querySelectorAll('[data-suggestion-id]')];
     if (!buttons.length) { if (event.key === 'Escape') suggestions.hidden = true; return; }
     if (event.key === 'ArrowDown') { event.preventDefault(); activeSuggestion = (activeSuggestion + 1) % buttons.length; renderSuggestions(); }
@@ -313,7 +344,9 @@
       const id = Number(practicedButton.dataset.practicedId);
       practicedIds.has(id) ? practicedIds.delete(id) : practicedIds.add(id);
       saveIdSet('interview-practiced', practicedIds);
-      window.InterviewPrivateStore?.saveState(id, { practiced: practicedIds.has(id) });
+      const practiced = practicedIds.has(id);
+      const patch = practiced ? { practiced, last_practiced_at: new Date().toISOString() } : { practiced };
+      window.InterviewPrivateStore?.saveState(id, patch);
       updatePracticedCard(id);
       updateStudyStats();
       showToast(practicedIds.has(id) ? '練習済みにしました' : '未練習に戻しました');

@@ -120,3 +120,63 @@ test('legacy unversioned answers remain searchable and highlighted', async ({ pa
   await expect(page.locator('#q-1 .answer-text mark')).toHaveText('回答専用語');
   await expect(page.locator('#q-1 .answer-length-control')).toHaveCount(0);
 });
+
+test('keyboard selection opens the matching version and keeps the set number, highlight and recording ID', async ({ page, app }) => {
+  const query = 'api+<draft>';
+  const short = '結論の前置き。'.repeat(16) + 'ＡＰＩ＋<draft> を使います。';
+  app.addSet({ id: 2, slug: 'numbered-fixture', company: '番号テスト', position: 'SE' }, [
+    { id: 252, sort_order: 16, category: '開発', question: '技術経験を教えてください。' }
+  ], [{ question_id: 252, answer: '標準の本文。', answer_variants: { short, full: '深掘りの本文。' } }]);
+  await page.goto('/?set=2');
+  const card = page.locator('#q-252');
+  await expect(card.locator('.qa-index')).toHaveText('Q16');
+  await page.locator('[data-toggle-group="answer"][data-toggle-value="outline"]').click();
+  const input = page.locator('#searchInput');
+  await input.fill(query);
+  const option = page.getByRole('option', { name: /Q16.*結論で一致/ });
+  await expect(option.locator('.suggestion__excerpt mark')).toHaveText('ＡＰＩ＋<draft>');
+  await expect(option.locator('draft')).toHaveCount(0);
+  await expect(card.locator('[data-answer-length="full"]')).toHaveAttribute('aria-pressed', 'true');
+  await input.press('ArrowDown');
+  await input.press('Enter');
+  await expect(input).toHaveValue(query);
+  await expect(page.locator('#searchSuggestions')).toBeHidden();
+  await expect(card.locator('[data-answer-length="short"]')).toHaveAttribute('aria-pressed', 'true');
+  await expect(card.locator('.answer-text mark')).toBeFocused();
+  await expect(card.locator('.answer-text mark')).toBeVisible();
+  await expect(card.locator('[data-speech-id]')).toHaveAttribute('data-speech-id', '252');
+  await card.locator('[data-favorite-id]').click();
+  await expect.poll(() => page.evaluate(() => window.__qa.writes.flatMap(write => write.rows)
+    .some(row => row.question_id === 252 && row.favorite))).toBe(true);
+});
+
+test('picking a keyword or tag reveals its highlighted passage during practice', async ({ page, app }) => {
+  seedAnswers(app);
+  await app.open();
+  await page.locator('#practiceModeButton').click();
+  const card = page.locator('#q-1');
+  for (const [query, label, destination] of [
+    ['提綱専用語', 'キーワード', '.answer-outline'], ['語 → 具体', 'キーワード', '.answer-outline'],
+    ['タグ専用語', 'タグ', '.tags']
+  ]) {
+    await page.locator('#searchInput').fill(query);
+    const option = page.getByRole('option', { name: new RegExp(label + 'で一致') });
+    await option.click();
+    await expect(card.locator(destination + ' mark')).toBeVisible();
+    await expect(card.locator(destination + ' mark')).toBeFocused();
+  }
+});
+
+test('distinct original and additional answer versions can be reached from their excerpts', async ({ page, app }) => {
+  app.setPrivateContent(1, {
+    answer: '以前の回答だけの言葉',
+    answer_variants: { ...versions, technical: '追加版だけの言葉' }
+  });
+  await app.open();
+  for (const [query, label] of [['以前の回答だけ', '元の回答'], ['追加版だけ', 'technical']]) {
+    await page.locator('#searchInput').fill(query);
+    await page.getByRole('option', { name: new RegExp(label + 'で一致') }).click();
+    await expect(page.locator('#q-1 .answer-text mark')).toHaveText(query);
+    await expect(page.locator('#q-1 [data-answer-length][aria-pressed="true"]')).toContainText(label);
+  }
+});

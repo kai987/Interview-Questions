@@ -238,8 +238,11 @@ async function loadInterviewLibrary() {
     .order('id', { ascending: true });
   if (questionError) throw questionError;
 
-  window.INTERVIEW_DATA = (questions || []).map(row => ({
+  const rows = questions || [];
+  const hasQuestionNumbers = rows.every(row => Number.isInteger(row.sort_order) && row.sort_order > 0);
+  window.INTERVIEW_DATA = rows.map((row, index) => ({
     id: Number(row.id),
+    number: hasQuestionNumbers ? row.sort_order : index + 1,
     category: row.category || 'その他',
     question: row.question || '',
     questionZh: row.question_zh || '',

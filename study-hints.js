@@ -69,12 +69,19 @@
     wrapper.appendChild(title);
     const flow = document.createElement('div');
     flow.className = 'answer-outline__flow';
-    const parts = text.split('→').map(part => part.trim()).filter(Boolean);
+    const search = window.InterviewSearch;
+    const query = search?.getQuery?.() || '';
+    const chips = text.split('→').map(part => part.trim()).filter(Boolean);
+    // A phrase spanning two chips needs one text node so its highlight stays intact.
+    const needle = search?.normalize(query);
+    const spansChips = needle && search.normalize(text).includes(needle)
+      && !chips.some(chip => search.normalize(chip).includes(needle));
+    const parts = spansChips ? [text] : chips;
     parts.forEach((part, index) => {
       const chip = document.createElement('span');
       chip.className = 'answer-outline__chip';
-      if (window.InterviewSearch) {
-        chip.innerHTML = window.InterviewSearch.highlight(part, window.InterviewSearch.getQuery?.() || '');
+      if (search) {
+        chip.innerHTML = search.highlight(part, query);
       } else chip.textContent = part;
       flow.appendChild(chip);
       if (index < parts.length - 1) {

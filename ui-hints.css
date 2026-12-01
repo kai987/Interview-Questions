@@ -8,7 +8,7 @@
   border-top: 1px solid color-mix(in srgb, var(--line) 78%, transparent);
 }
 
-.practice-mode.chinese-hints-off .qa-question small {
+.practice-mode.chinese-hints-off .qa-card:not(.show-matched-translation) .qa-question small {
   display: none !important;
 }
 
