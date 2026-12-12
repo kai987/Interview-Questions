@@ -622,6 +622,9 @@
   renderResumePanel();
   enhanceCards();
   window.addEventListener('interview-session-rated', persistSession);
+  if (randomPracticeButton) {
+    randomPracticeButton.disabled = !window.InterviewPrivateStore?.isReady() || !interviewIds.length;
+  }
   document.addEventListener('visibilitychange', tickTimer);
   window.addEventListener('beforeunload', () => stopActiveTimer(false));
 })();

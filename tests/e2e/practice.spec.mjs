@@ -174,6 +174,7 @@ test('deferred reviews rotate behind dated and undated questions without marking
   }
   expect(await page.evaluate(() => window.__qa.writes)).toEqual([]);
   await page.reload();
+  await expect(page.locator('#reviewDue')).toHaveText('今日の復習 残り12問');
   await page.locator('#randomSource').selectOption('review');
   await page.locator('#randomPracticeButton').click();
   await expect(visible).toHaveAttribute('id', 'q-11');
