@@ -35,11 +35,14 @@
   let sessionRatings = {};
   let sessionDone = false;
   const history = loadObject('interview-review-history');
+  const interviewIds = data.filter(item => item.category !== '逆質問').map(item => Number(item.id));
+  const reviewSummary = document.getElementById('reviewSummary');
+  let nextReviewTimer;
   const sessionStore = window.InterviewPracticeSessions.create({
     storage: window.InterviewStorage.durable,
     ownerId: window.InterviewPrivateStore?.getOwnerId?.(),
     setId: window.InterviewLibrary?.activeSet?.id,
-    questionIds: data.filter(item => item.category !== '逆質問').map(item => Number(item.id))
+    questionIds: interviewIds
   });
   let savedSession = sessionStore.load();
   let sessionSaveFailed = false;
@@ -304,6 +307,7 @@
       window.InterviewPrivateStore?.saveState(id, { mastery: mastery[id] || null });
     }
     saveObject(MASTERY_KEY, mastery);
+    refreshReviewSummary();
     const card = document.getElementById(`q-${id}`);
     if (card) syncCardMastery(card, id);
   }
@@ -330,33 +334,81 @@
     return copy.slice(0, Math.min(count, copy.length));
   }
 
+  function reviewPlan() {
+    const now = Date.now();
+    const counts = { learning: 0, okay: 0, confident: 0, unrated: 0 };
+    const due = [];
+    const upcoming = [];
+    const missingDate = [];
+    for (const id of interviewIds) {
+      const state = window.InterviewPrivateStore.getState(id);
+      const level = state.mastery ?? mastery[id] ?? 'unrated';
+      counts[level]++;
+      if (!state.practiced) continue;
+      const last = Date.parse(state.last_practiced_at || history[id] || '');
+      if (!Number.isFinite(last)) {
+        missingDate.push(id);
+        continue;
+      }
+      const days = level === 'confident' ? 7 : level === 'okay' ? 3 : 1;
+      const dueAt = last + days * 86400000;
+      if (dueAt <= now) due.push({ id, days, dueAt, learning: level === 'learning' });
+      else upcoming.push(dueAt);
+    }
+    due.sort((a, b) => Number(b.learning) - Number(a.learning) || a.days - b.days || a.dueAt - b.dueAt);
+    // Undated legacy rows follow dated reviews. A skip only changes today's order.
+    const pending = new Set([...due.map(entry => entry.id), ...missingDate]);
+    for (const id of sessionStore.deferredIds()) {
+      if (pending.delete(id)) pending.add(id);
+    }
+    return { ids: [...pending], counts, upcoming: upcoming.sort((a, b) => a - b) };
+  }
+
+  function refreshReviewSummary() {
+    clearTimeout(nextReviewTimer);
+    if (!window.InterviewPrivateStore?.isReady() || !interviewIds.length) {
+      reviewSummary.hidden = true;
+      return [];
+    }
+    const { ids, counts, upcoming } = reviewPlan();
+    reviewSummary.hidden = false;
+    document.getElementById('reviewDue').textContent = `今日の復習 残り${ids.length}問`;
+    document.getElementById('reviewLearning').textContent = counts.learning;
+    document.getElementById('reviewOkay').textContent = counts.okay;
+    document.getElementById('reviewConfident').textContent = counts.confident;
+    document.getElementById('reviewUnrated').textContent = counts.unrated;
+    const dates = new Map();
+    for (const time of upcoming) {
+      const date = new Date(time);
+      const label = `${date.getMonth() + 1}/${date.getDate()}`;
+      dates.set(label, (dates.get(label) || 0) + 1);
+    }
+    const schedule = document.getElementById('reviewUpcoming');
+    schedule.replaceChildren();
+    if (dates.size) schedule.append('復習予定');
+    for (const [date, count] of [...dates].slice(0, 3)) {
+      const entry = document.createElement('span');
+      entry.textContent = `${date}（${count}問）`;
+      schedule.append('　', entry);
+    }
+    if (upcoming.length) {
+      const delay = Math.min(86400000, Math.max(1, upcoming[0] - Date.now()));
+      nextReviewTimer = setTimeout(refreshReviewSummary, delay);
+    }
+    return ids;
+  }
+
   function randomCandidates(source) {
-    const ids = data.filter(item => item.category !== '逆質問').map(item => Number(item.id));
     if (source === 'favorites') {
       const favorites = loadIdSet('interview-favorites');
-      return ids.filter(id => favorites.has(id));
+      return interviewIds.filter(id => favorites.has(id));
     }
     if (source === 'remaining') {
       const practiced = loadIdSet('interview-practiced');
-      return ids.filter(id => !practiced.has(id));
+      return interviewIds.filter(id => !practiced.has(id));
     }
-    if (source === 'review') {
-      const now = Date.now();
-      const practiced = loadIdSet('interview-practiced');
-      const due = [];
-      for (const id of ids) {
-        if (!practiced.has(id)) continue;
-        const state = window.InterviewPrivateStore?.getState?.(id);
-        const last = Date.parse(state?.last_practiced_at || history[id] || '');
-        const level = state?.mastery ?? mastery[id];
-        const days = level === 'confident' ? 7 : level === 'okay' ? 3 : 1;
-        const dueAt = last + days * 86400000;
-        if (dueAt <= now) due.push({ id, days, dueAt, learning: level === 'learning' });
-      }
-      due.sort((a, b) => Number(b.learning) - Number(a.learning) || a.days - b.days || a.dueAt - b.dueAt);
-      return due.map(entry => entry.id);
-    }
-    return ids;
+    if (source === 'review') return refreshReviewSummary();
+    return interviewIds;
   }
 
   function updateRandomUI() {
@@ -465,6 +517,9 @@
     if (action === 'exit') { clearRandomPractice(); return; }
     if (action === 'review') { beginSession(sessionIds.filter(id => sessionRatings[id] !== 'confident')); return; }
     if (action === 'next' && !sessionRatings[sessionIds[sessionIndex]]) return;
+    if (action === 'skip' && !sessionRatings[sessionIds[sessionIndex]]) {
+      sessionStore.defer(sessionIds[sessionIndex]);
+    }
     stopActiveTimer();
     window.InterviewAudioPlayer?.stop();
     sessionIndex += 1;
@@ -515,9 +570,13 @@
     showToast('ランダム練習を終了しました');
   });
 
-  searchInput?.addEventListener('input', () => {
-    if (randomIds instanceof Set && searchInput.value.trim()) clearRandomPractice({ rerender: false, discard: false });
-  }, { capture: true });
+  function suspendForSearch(event) {
+    if (!event.isComposing && randomIds instanceof Set && searchInput.value.trim()) {
+      clearRandomPractice({ rerender: false, discard: false });
+    }
+  }
+  searchInput?.addEventListener('input', suspendForSearch, true);
+  searchInput?.addEventListener('compositionend', suspendForSearch, true);
 
   categoryNav?.addEventListener('click', () => {
     if (randomIds instanceof Set) clearRandomPractice({ rerender: false, discard: false });
@@ -554,6 +613,11 @@
   observer.observe(questionSections, { childList: true, subtree: true });
 
   setTimerSeconds(selectedTimerSeconds);
+  refreshReviewSummary();
+  window.addEventListener('interview-practiced-changed', refreshReviewSummary);
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) refreshReviewSummary();
+  });
   updateRandomUI();
   renderResumePanel();
   enhanceCards();

@@ -56,3 +56,23 @@ test('unavailable local storage does not crash practice or claim it was saved', 
   assert.equal(store.save({ ids: [1], index: 0, ratings: {} }), false);
   assert.equal(store.clear(), false);
 });
+
+test('deferrals rotate within the current account, library and local day only', () => {
+  const { store, create } = setup();
+  store.defer(1);
+  store.defer(2);
+  store.defer(1);
+  store.defer(999);
+  assert.deepEqual(create().deferredIds(), [2, 1]);
+  assert.deepEqual(create({ setId: 2 }).deferredIds(), []);
+  assert.deepEqual(create({ ownerId: 'account-b' }).deferredIds(), []);
+  assert.deepEqual(create({ questionIds: [1] }).deferredIds(), [1]);
+  assert.deepEqual(create({ now: () => 1234 + 86400000 }).deferredIds(), []);
+});
+
+test('review order is still usable when storage is blocked', () => {
+  const blocked = () => { throw new Error('blocked'); };
+  const { store } = setup({ storage: { getItem: blocked, setItem: blocked } });
+  store.defer(3);
+  assert.deepEqual(store.deferredIds(), [3]);
+});

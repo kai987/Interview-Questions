@@ -5,11 +5,13 @@
   const SESSION_STORAGE_KEY = `sb-${SUPABASE_PROJECT_REF}-auth-token`;
   const AUDIO_BUCKET = 'interview-audio';
   const AUDIO_LOAD_TIMEOUT_MS = 15000;
+  const MAX_CACHED_RECORDINGS = 8;
 
   let speakingId = null;
   let activePlaybackKey = null;
   let playbackRequest = 0;
   let activeAudio = null;
+  let activeButton = null;
   let activeProgressNote = null;
   let activeSeekControl = null;
   let seekPointerId = -1;
@@ -18,7 +20,6 @@
   let audioPlayAttempt = 0;
   let activeLoadController = null;
   const privateAudioCache = new Map();
-  const audioPreviews = new Map();
   const recordingPreviews = new Map();
 
   class AudioLoadError extends Error {
@@ -68,8 +69,28 @@
     refreshPreviews();
   }
 
+  function cachedRecording(key) {
+    const url = privateAudioCache.get(key);
+    if (url) {
+      privateAudioCache.delete(key);
+      privateAudioCache.set(key, url);
+    }
+    return url;
+  }
+
+  function cacheRecording(key, blob) {
+    // New playback stops the previous source before resolving a recording.
+    const url = URL.createObjectURL(blob);
+    privateAudioCache.set(key, url);
+    if (privateAudioCache.size > MAX_CACHED_RECORDINGS) {
+      const oldest = privateAudioCache.keys().next().value;
+      URL.revokeObjectURL(privateAudioCache.get(oldest));
+      privateAudioCache.delete(oldest);
+    }
+    return url;
+  }
+
   function discardSource(source) {
-    for (const [key, value] of audioPreviews) if (value.url === source.url) audioPreviews.delete(key);
     for (const [key, url] of privateAudioCache) {
       if (url !== source.url) continue;
       URL.revokeObjectURL(url);
@@ -147,6 +168,7 @@
       audio.load();
     }
     activeProgressNote = null;
+    activeButton = null;
     clearSeekControl();
     activeUtterance = null;
     if ('speechSynthesis' in window) window.speechSynthesis.cancel();
@@ -274,15 +296,14 @@
     const url = new URL(relative, document.baseURI).href;
     try {
       const cacheKey = 'local:' + url + ':' + recording.bytes;
-      if (privateAudioCache.has(cacheKey)) return privateAudioCache.get(cacheKey);
+      const cached = cachedRecording(cacheKey);
+      if (cached) return cached;
       const response = await fetch(url, { cache: 'no-store', signal });
       if (!response.ok) return null;
       const blob = await response.blob();
       if (await sha256(await blob.arrayBuffer()) !== recording.bytes) return null;
       checkCancelled(signal);
-      const objectUrl = URL.createObjectURL(blob);
-      privateAudioCache.set(cacheKey, objectUrl);
-      return objectUrl;
+      return cacheRecording(cacheKey, blob);
     } catch {
       checkCancelled(signal);
       return null;
@@ -304,7 +325,8 @@
     if (recording.objectPath != null && recording.objectPath !== immutablePath) throw new AudioLoadError('integrity');
     const objectPath = recording.objectPath || `${userId}/${slug}/${filename}`;
     const cacheKey = objectPath + ':' + (recording.bytes || recording.hash);
-    if (privateAudioCache.has(cacheKey)) return privateAudioCache.get(cacheKey);
+    const cached = cachedRecording(cacheKey);
+    if (cached) return cached;
 
     const encodedPath = objectPath.split('/').map(part => encodeURIComponent(part)).join('/');
     const url = `${SUPABASE_URL}/storage/v1/object/authenticated/${AUDIO_BUCKET}/${encodedPath}`;
@@ -328,9 +350,7 @@
       if (!blob.size) throw new AudioLoadError('integrity');
       if (recording.bytes && await sha256(await blob.arrayBuffer()) !== recording.bytes) throw new AudioLoadError('integrity');
       checkCancelled(signal);
-      const objectUrl = URL.createObjectURL(blob);
-      privateAudioCache.set(cacheKey, objectUrl);
-      return objectUrl;
+      return cacheRecording(cacheKey, blob);
     } catch (error) {
       checkCancelled(signal);
       throw error instanceof AudioLoadError ? error : new AudioLoadError('network');
@@ -349,21 +369,15 @@
   }
 
   async function prepareAudio(item, signal) {
-    const key = previewKey(item);
-    if (audioPreviews.has(key)) return audioPreviews.get(key);
     const recording = await verifiedRecording(item);
     if (!recording) throw new AudioLoadError('missing');
     const source = await resolveAudioSource(item, recording, signal);
     if (!source) throw new AudioLoadError('missing');
     checkCancelled(signal);
-    const result = { ...source, duration: recording.duration };
-    // Cache completed work only: cancelling an in-flight load must allow retry.
-    audioPreviews.set(key, result);
-    return result;
+    return { ...source, duration: recording.duration };
   }
 
   function refreshPreviews() {
-    if (activeProgressNote && !activeProgressNote.isConnected) stopPlayback();
     const items = new Map((window.INTERVIEW_DATA || []).map(item => [Number(item.id), item]));
     document.querySelectorAll('.qa-card').forEach(card => {
       const item = items.get(Number(card.id.slice(2)));
@@ -411,6 +425,7 @@
     if (voice) utterance.voice = voice;
 
     activeUtterance = utterance;
+    activeButton = button;
     setButtonState(button, '停止');
     utterance.onend = () => {
       if (activeUtterance === utterance) stopPlayback();
@@ -438,6 +453,7 @@
     stopPlayback();
     speakingId = item.id;
     activePlaybackKey = key;
+    activeButton = button;
     setButtonState(button, '読込中…');
 
     const request = playbackRequest;
@@ -458,6 +474,10 @@
       if (activeLoadController === controller) activeLoadController = null;
     }
     if (speakingId !== item.id || request !== playbackRequest) return;
+    if (!button.isConnected) {
+      stopPlayback();
+      return;
+    }
     const note = toolbar?.querySelector('.audio-source-note');
     showAudioProgress({ currentTime: initialTime, duration: source?.duration ?? NaN }, note);
     if (note) note.title = source ? '再生時間 / 音声の長さ' : 'ブラウザ音声は長さの事前取得・位置指定に対応していません';
@@ -564,10 +584,14 @@
 
   const root = document.getElementById('questionSections');
   if (root) {
-    new MutationObserver(refreshPreviews).observe(root, {
-      childList: true, subtree: true, attributes: true, attributeFilter: ['open', 'hidden', 'class']
-    });
-    root.addEventListener('toggle', refreshPreviews, true);
+    // Metadata is loaded even for collapsed cards. Text updates, including the
+    // playback clock and search highlights, do not require another full scan.
+    new MutationObserver(records => {
+      if (activeButton && !activeButton.isConnected) stopPlayback();
+      const cardsAdded = records.some(record => [...record.addedNodes].some(node =>
+        node.nodeType === 1 && (node.matches('.qa-card') || node.querySelector('.qa-card'))));
+      if (cardsAdded) refreshPreviews();
+    }).observe(root, { childList: true, subtree: true });
   }
   window.addEventListener('interview-answer-changed', refreshPreviews);
   refreshPreviews();
@@ -580,6 +604,9 @@
 
   window.InterviewAudioPlayer = {
     stop: stopPlayback,
+    cancelPending() {
+      if (activeLoadController) stopPlayback();
+    },
     isLocalDevelopment,
     async getDuration(item, variant) {
       const recording = await verifiedRecording(item, variant);
@@ -587,7 +614,6 @@
     },
     clearCache() {
       stopPlayback();
-      audioPreviews.clear();
       recordingPreviews.clear();
       privateAudioCache.forEach(url => URL.revokeObjectURL(url));
       privateAudioCache.clear();

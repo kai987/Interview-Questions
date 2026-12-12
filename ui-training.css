@@ -76,6 +76,30 @@ html[data-theme="dark"] {
   white-space: nowrap;
 }
 
+.review-summary:not([hidden]), .review-mastery {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+}
+.review-summary {
+  padding: 10px 14px 0;
+  font-size: 13px;
+  line-height: 1.6;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+.review-summary strong { color: var(--training-purple); }
+.review-mastery b { color: var(--text); }
+#reviewUpcoming { margin-left: auto; }
+#reviewUpcoming:empty { display: none; }
+#reviewUpcoming span { white-space: nowrap; }
+@media (max-width: 760px) {
+  .review-summary { padding-inline: 4px; gap: 4px 12px; }
+  .review-mastery { order: 1; width: 100%; gap: 4px 12px; }
+  #reviewUpcoming { margin-left: 0; }
+}
+
 .training-workbench {
   margin: 8px 24px 22px 65px;
   padding: 16px;
@@ -239,7 +263,8 @@ html[data-theme="dark"] {
 
 @media (max-width: 520px) {
   .training-tools__group { width: 100%; }
-  .training-select { flex: 1; min-width: 0; }
+  .training-tools__group:has(.training-select) .training-tools__label { display: none; }
+  .training-select { flex: 1; min-width: min(200px, 100%); padding-right: 20px; }
   .random-session-label { width: 100%; }
   .training-workbench { margin: 8px 0 20px; padding: 14px; }
   .answer-timer,

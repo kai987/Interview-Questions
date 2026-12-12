@@ -40,7 +40,7 @@
 
       <div class="search topbar__search" role="search">
         <svg class="search__icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
-        <input id="searchInput" type="search" autocomplete="off" placeholder="質問・回答を検索（例：RAG、志望動機、弱み）" aria-label="質問を検索" aria-autocomplete="list" aria-controls="searchSuggestions" />
+        <input id="searchInput" type="search" autocomplete="off" placeholder="質問・回答を検索（例：Q16、志望動機）" aria-label="質問を検索" aria-autocomplete="list" aria-controls="searchSuggestions" />
         <kbd>⌘ K</kbd>
         <div id="searchSuggestions" class="suggestions" role="listbox" hidden></div>
       </div>
@@ -117,6 +117,16 @@
           <button class="timer-setting-button is-active" type="button" data-timer-seconds="60">60秒</button>
           <button class="timer-setting-button" type="button" data-timer-seconds="90">90秒</button>
         </div>
+      </div>
+      <div class="review-summary" id="reviewSummary" aria-label="面接質問の復習と習熟度（逆質問を除く）" role="group" hidden>
+        <strong id="reviewDue" aria-live="polite"></strong>
+        <span class="review-mastery">
+          <span>まだ <b id="reviewLearning"></b></span>
+          <span>普通 <b id="reviewOkay"></b></span>
+          <span>自信あり <b id="reviewConfident"></b></span>
+          <span>未評価 <b id="reviewUnrated"></b></span>
+        </span>
+        <span id="reviewUpcoming"></span>
       </div>
     </div>
 

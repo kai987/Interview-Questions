@@ -101,6 +101,7 @@ test('guests cannot find private variants, keywords or tags through search', asy
     if (new URL(request.url()).pathname === '/__e2e__/table/interview_private_content') privateRequests.push(request.url());
   });
   await app.open();
+  await expect(page.locator('#reviewSummary')).toBeHidden();
   for (const query of ['結論専用語', '標準専用語', '深掘り専用語', '提綱専用語', 'タグ専用語']) {
     await page.locator('#searchInput').fill(query);
     await expect(page.locator('.qa-card')).toHaveCount(0);
@@ -179,4 +180,42 @@ test('distinct original and additional answer versions can be reached from their
     await expect(page.locator('#q-1 .answer-text mark')).toHaveText(query);
     await expect(page.locator('#q-1 [data-answer-length][aria-pressed="true"]')).toContainText(label);
   }
+});
+
+test('number search uses the displayed number and preserves the original card through IME input', async ({ page, app }) => {
+  app.addSet({ id: 2, slug: 'numbers', company: '番号確認', position: '開発' }, [
+    { id: 252, sort_order: 16, category: '開発', question: '開発経験を教えてください。' },
+    { id: 16, sort_order: 1, category: '開発', question: '開発環境を教えてください。' }
+  ]);
+  await page.goto('/?set=2');
+  const input = page.locator('#searchInput');
+  const card = page.locator('#q-252');
+  await expect(card.locator('.training-workbench')).toBeAttached();
+  const original = await card.elementHandle();
+  await input.fill('開発');
+  await input.fill('開発経');
+  await expect(page.locator('.qa-card')).toHaveCount(1);
+  await expect(card.locator('.qa-question mark')).toHaveText('開発経');
+  await input.evaluate(el => {
+    el.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }));
+    el.value = 'ｑ１';
+    el.dispatchEvent(new InputEvent('input', { bubbles: true, isComposing: true }));
+  });
+  await expect(card.locator('.qa-question mark')).toHaveText('開発経');
+  await expect(page.locator('#searchSuggestions')).toBeHidden();
+  await input.evaluate(el => {
+    el.value = 'Ｑ１６';
+    el.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true }));
+    el.dispatchEvent(new InputEvent('input', { bubbles: true }));
+  });
+  await expect(page.getByRole('option', { name: /Q16.*質問番号で一致/ })).toBeVisible();
+  await input.press('ArrowDown');
+  await input.press('Enter');
+  await expect(card.locator('.qa-index')).toBeFocused();
+  expect(await card.evaluate((node, before) => node === before, original)).toBe(true);
+  await original.dispose();
+  await input.fill('q01');
+  await expect(page.locator('.qa-card')).toHaveAttribute('id', 'q-16');
+  await input.fill('Q1');
+  await expect(page.locator('.qa-card')).toHaveAttribute('id', 'q-16');
 });

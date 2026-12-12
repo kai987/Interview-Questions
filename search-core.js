@@ -30,6 +30,10 @@ export function answerOptions(item) {
 export function findMatch(item, query, preferred = 'full') {
   const needle = normalize(query);
   if (!needle) return null;
+  const number = /^q(\d+)$/.exec(needle);
+  if (number && Number(number[1]) === item.number) {
+    return { field: 'number', label: '質問番号' };
+  }
   const hit = text => typeof text === 'string' && normalize(text).includes(needle);
   if (hit(item.question)) return { field: 'question', label: '質問', text: item.question };
   if (hit(item.questionZh)) return { field: 'translation', label: '中国語訳', text: item.questionZh };

@@ -7,7 +7,23 @@ export function createPracticeSessionStore({ storage, ownerId, setId, questionId
   const set = Number(setId);
   const validIds = new Set(questionIds.map(Number));
   const key = `interview-practice-session:${encodeURIComponent(owner)}:${set}`;
+  const deferredKey = `interview-review-deferred:${encodeURIComponent(owner)}:${set}`;
   const enabled = Number.isSafeInteger(set) && set > 0;
+  let deferred;
+
+  function deferredToday() {
+    const day = new Date(now()).toDateString();
+    if (deferred?.day === day) return deferred;
+    deferred = { day, ids: [] };
+    if (!enabled) return deferred;
+    try {
+      const saved = JSON.parse(storage.getItem(deferredKey));
+      if (saved?.day === day && Array.isArray(saved.ids)) {
+        deferred.ids = [...new Set(saved.ids.filter(id => validIds.has(id)))];
+      }
+    } catch { /* Rotation still works in this tab if storage is unavailable. */ }
+    return deferred;
+  }
 
   function validate(value) {
     if (!value || value.version !== 1 || value.ownerId !== owner || value.setId !== set
@@ -32,6 +48,17 @@ export function createPracticeSessionStore({ storage, ownerId, setId, questionId
   }
 
   return {
+    deferredIds() {
+      return [...deferredToday().ids];
+    },
+    defer(id) {
+      if (!enabled || !validIds.has(id)) return;
+      const queue = deferredToday();
+      queue.ids = queue.ids.filter(previous => previous !== id);
+      queue.ids.push(id);
+      try { storage.setItem(deferredKey, JSON.stringify(queue)); }
+      catch { /* Keep today's order in memory. */ }
+    },
     load() {
       if (!enabled) return null;
       try { return validate(JSON.parse(storage.getItem(key) || 'null')); }

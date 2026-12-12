@@ -265,3 +265,78 @@ test('a playback rejection during resume shows a recoverable error', async ({ pa
   await page.locator('#q-1 .audio-retry-button').click();
   await expect(button).toHaveText('停止');
 });
+
+test('category changes and searches cancel pending audio and allow a fresh playback', async ({ page, app }) => {
+  await app.open();
+  await page.evaluate(() => {
+    const original = window.fetch;
+    window.fetch = function (url, options) {
+      if (!String(url).includes('/local-audio/') || window.__qa.allowPlayback) {
+        return original.call(this, url, options);
+      }
+      window.__qa.signal = options.signal;
+      return new Promise((resolve, reject) => options.signal.addEventListener('abort', () => {
+        reject(new DOMException('Cancelled', 'AbortError'));
+      }, { once: true }));
+    };
+  });
+  await page.locator('#q-1 > summary').click();
+  const button = page.locator('#q-1 [data-speech-id]');
+  await button.click();
+  await expect.poll(() => page.evaluate(() => window.__qa.signal?.aborted)).toBe(false);
+  const input = page.locator('#searchInput');
+  const category = page.locator('#categoryNav [data-category="技術質問"]');
+  // The category sidebar is desktop-only.
+  if (await category.isVisible()) {
+    await category.click();
+    await expect(button).toHaveCount(0);
+    await expect.poll(() => page.evaluate(() => window.__qa.signal.aborted)).toBe(true);
+    await input.fill('Q01');
+    await input.press('Escape');
+    await button.click();
+    await expect.poll(() => page.evaluate(() => window.__qa.signal.aborted)).toBe(false);
+  }
+  await input.fill('Q02');
+  await expect(button).toHaveCount(0);
+  await expect.poll(() => page.evaluate(() => window.__qa.signal.aborted)).toBe(true);
+  expect(await page.evaluate(() => window.__qa.audio.length)).toBe(0);
+  await page.evaluate(() => { window.__qa.allowPlayback = true; });
+  await input.fill('Q01');
+  await input.press('Escape');
+  await expect(input).toHaveValue('Q01');
+  await expect(page.locator('#searchSuggestions')).toBeHidden();
+  await button.click();
+  await expect(button).toHaveText('停止');
+  expect(app.audioRequests).toBe(1);
+});
+
+test('recent recordings stay reusable while the oldest object URL is released', async ({ page, app }) => {
+  await app.open();
+  await page.evaluate(() => {
+    const revoke = URL.revokeObjectURL;
+    window.__qa.revoked = [];
+    URL.revokeObjectURL = url => {
+      window.__qa.revoked.push(url);
+      revoke.call(URL, url);
+    };
+  });
+  async function play(id) {
+    const card = page.locator('#q-' + id);
+    if (!await card.evaluate(node => node.open)) await card.locator('summary').first().click();
+    const button = card.locator('[data-speech-id]');
+    await button.click();
+    await expect(button).toHaveText('停止');
+  }
+  await play(1);
+  await play(2);
+  const secondUrl = await page.evaluate(() => window.__qa.audio[1].src);
+  for (let id = 3; id <= 8; id++) await play(id);
+  await play(1);
+  expect(app.audioRequests).toBe(8);
+  await play(9);
+  expect(await page.evaluate(() => window.__qa.revoked)).toEqual([secondUrl]);
+  await play(2);
+  expect(app.audioRequests).toBe(10);
+  await page.evaluate(() => window.InterviewAudioPlayer.clearCache());
+  expect(await page.evaluate(() => new Set(window.__qa.revoked).size)).toBe(10);
+});

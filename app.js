@@ -100,15 +100,42 @@
     practiceModeButton?.setAttribute('aria-pressed', String(practiceMode));
   }
 
-  function renderQuestions() {
+  function updateSearchResults(items) {
+    // Narrowing a search only changes highlights and which cards are present.
+    // Keep editors, timers and audio controls mounted on surviving cards.
+    const byId = new Map(items.map(item => ['q-' + item.id, item]));
+    if (items.some(item => !document.getElementById('q-' + item.id))) return false;
+    const highlightText = (element, text) => {
+      if (!element) return;
+      const html = highlight(text, currentQuery);
+      if (element.innerHTML !== html) element.innerHTML = html;
+    };
+    for (const section of questionSections.querySelectorAll('.category-section')) {
+      let count = 0;
+      for (const card of section.querySelectorAll('.qa-card')) {
+        const item = byId.get(card.id);
+        if (!item) {
+          card.remove();
+          continue;
+        }
+        count++;
+        card.open = true;
+        card.classList.remove('show-matched-translation');
+        highlightText(card.querySelector('.qa-question strong'), item.question);
+        highlightText(card.querySelector('.qa-question small'), item.questionZh);
+        highlightText(card.querySelector('.answer-text'), window.InterviewAnswers?.text(item) ?? item.answer);
+        card.querySelectorAll('.tag').forEach((tag, index) => highlightText(tag, item.tags[index]));
+      }
+      if (!count) section.remove();
+      else section.querySelector('.category-heading > span').textContent = count + ' questions';
+    }
+    return true;
+  }
+
+  function renderQuestions(searchChanged = false) {
     const items = filteredItems();
-    const grouped = categories.map(category => [category, items.filter(item => item.category === category)]).filter(([, categoryItems]) => categoryItems.length);
-    questionSections.innerHTML = grouped.map(([category, categoryItems]) => `
-      <section class="category-section" id="section-${slugify(category)}" data-category-section="${escapeHtml(category)}">
-        <div class="category-heading"><h3>${escapeHtml(category)}</h3><span>${categoryItems.length} questions</span></div>
-        <div class="qa-list">${categoryItems.map(item => renderCard(item)).join('')}</div>
-      </section>
-    `).join('');
+    if (!searchChanged || !currentQuery.trim() || !updateSearchResults(items)) renderList(items);
+    if (searchChanged) questionSections.dispatchEvent(new Event('interview-search-changed'));
     emptyState.hidden = items.length !== 0;
     questionCount.textContent = data.length;
     resultSummary.textContent = currentQuery || activeCategory !== 'all' ? `${items.length}件の質問が一致しました` : 'すべての質問を表示しています';
@@ -116,6 +143,16 @@
     updateStudyStats();
     updateModeUI();
     requestAnimationFrame(syncScrollCategory);
+  }
+
+  function renderList(items) {
+    const grouped = categories.map(category => [category, items.filter(item => item.category === category)]).filter(([, categoryItems]) => categoryItems.length);
+    questionSections.innerHTML = grouped.map(([category, categoryItems]) => `
+      <section class="category-section" id="section-${slugify(category)}" data-category-section="${escapeHtml(category)}">
+        <div class="category-heading"><h3>${escapeHtml(category)}</h3><span>${categoryItems.length} questions</span></div>
+        <div class="qa-list">${categoryItems.map(item => renderCard(item)).join('')}</div>
+      </section>
+    `).join('');
   }
 
   function questionNumber(item) {
@@ -165,7 +202,7 @@
       const match = findMatch(item, query, window.InterviewAnswers?.selected(item));
       if (!match) continue;
       const index = candidates.length;
-      const excerpt = match.field === 'question' || (practiceMode && !revealedIds.has(item.id))
+      const excerpt = match.field === 'question' || match.field === 'number' || (practiceMode && !revealedIds.has(item.id))
         ? '' : `<span class="suggestion__excerpt">${matchExcerpt(match.text, query)}</span>`;
       candidates.push(`<button class="suggestion" type="button" role="option" data-suggestion-id="${item.id}" aria-selected="${index === activeSuggestion}">
         <span class="suggestion__meta"><span>${questionNumber(item)}</span><span>${escapeHtml(item.category)}</span><span>${escapeHtml(match.label)}で一致</span></span>
@@ -195,7 +232,7 @@
         document.querySelector(`[data-toggle-group="answer"][data-toggle-value="${view}"]`)?.click();
       }
     }
-    const selectors = { question: '.qa-question strong', translation: '.qa-question small', answer: '.answer-text', outline: '.answer-outline', tag: '.tags' };
+    const selectors = { number: '.qa-index', question: '.qa-question strong', translation: '.qa-question small', answer: '.answer-text', outline: '.answer-outline', tag: '.tags' };
     const section = card.querySelector(selectors[match.field]);
     const target = section?.querySelector('mark') || section || card.querySelector('summary');
     target.tabIndex = -1;
@@ -293,18 +330,44 @@
     requestAnimationFrame(syncScrollCategory);
   }
 
-  searchInput.addEventListener('input', event => { currentQuery = event.target.value; activeCategory = 'all'; activeSuggestion = -1; scrollActiveCategory = null; renderQuestions(); renderSuggestions(); });
+  function applySearch(event) {
+    if (event.isComposing) return;
+    const query = searchInput.value;
+    if (query && query === currentQuery && activeCategory === 'all') return;
+    window.InterviewAudioPlayer?.cancelPending();
+    currentQuery = query;
+    activeCategory = 'all';
+    activeSuggestion = -1;
+    scrollActiveCategory = null;
+    renderQuestions(true);
+    renderSuggestions();
+  }
+  searchInput.addEventListener('compositionstart', () => { suggestions.hidden = true; });
+  searchInput.addEventListener('compositionend', applySearch);
+  searchInput.addEventListener('input', applySearch);
   searchInput.addEventListener('focus', () => { activeSuggestion = -1; renderSuggestions(); });
   searchInput.addEventListener('keydown', event => {
     if (event.isComposing) return;
     if (suggestions.hidden && ['ArrowDown', 'ArrowUp'].includes(event.key)) renderSuggestions();
     if (suggestions.hidden) return;
+    if (event.key === 'Escape') {
+      // Dismiss the list without also triggering the search field's native clear.
+      event.preventDefault();
+      activeSuggestion = -1;
+      suggestions.hidden = true;
+      return;
+    }
     const buttons = [...suggestions.querySelectorAll('[data-suggestion-id]')];
-    if (!buttons.length) { if (event.key === 'Escape') suggestions.hidden = true; return; }
-    if (event.key === 'ArrowDown') { event.preventDefault(); activeSuggestion = (activeSuggestion + 1) % buttons.length; renderSuggestions(); }
-    else if (event.key === 'ArrowUp') { event.preventDefault(); activeSuggestion = activeSuggestion <= 0 ? buttons.length - 1 : activeSuggestion - 1; renderSuggestions(); }
+    if (!buttons.length) return;
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      event.preventDefault();
+      buttons[activeSuggestion]?.setAttribute('aria-selected', 'false');
+      if (event.key === 'ArrowDown') activeSuggestion = (activeSuggestion + 1) % buttons.length;
+      else activeSuggestion = activeSuggestion <= 0 ? buttons.length - 1 : activeSuggestion - 1;
+      buttons[activeSuggestion].setAttribute('aria-selected', 'true');
+      buttons[activeSuggestion].scrollIntoView({ block: 'nearest' });
+    }
     else if (event.key === 'Enter' && activeSuggestion >= 0) { event.preventDefault(); selectSuggestion(buttons[activeSuggestion].dataset.suggestionId); }
-    else if (event.key === 'Escape') suggestions.hidden = true;
   });
 
   suggestions.addEventListener('click', event => { const button = event.target.closest('[data-suggestion-id]'); if (button) selectSuggestion(button.dataset.suggestionId); });
@@ -347,6 +410,7 @@
       const practiced = practicedIds.has(id);
       const patch = practiced ? { practiced, last_practiced_at: new Date().toISOString() } : { practiced };
       window.InterviewPrivateStore?.saveState(id, patch);
+      window.dispatchEvent(new Event('interview-practiced-changed'));
       updatePracticedCard(id);
       updateStudyStats();
       showToast(practicedIds.has(id) ? '練習済みにしました' : '未練習に戻しました');

@@ -95,13 +95,21 @@
     return wrapper;
   }
 
-  function enhanceCards() {
+  function enhanceCards(searchChanged = false) {
+    const search = window.InterviewSearch;
+    const query = search?.normalize(search.getQuery?.());
     document.querySelectorAll('.qa-card').forEach(card => {
       const id = Number(card.id.replace(/^q-/, ''));
       if (!Number.isFinite(id)) return;
       const answerText = card.querySelector('.answer-text');
       const existing = card.querySelector('.answer-outline');
-      if (existing) return;
+      if (existing) {
+        if (!searchChanged) return;
+        // A match spanning multiple chips changes the outline's layout.
+        const matches = query && search.normalize(dataById.get(id)?.outline).includes(query);
+        if (!matches && !existing.querySelector('mark')) return;
+        existing.remove();
+      }
       if (!answerText) return;
       const outline = buildOutline(id);
       if (outline) answerText.before(outline);
@@ -128,6 +136,7 @@
   injectControls();
   enhanceCards();
   applyState();
+  questionSections.addEventListener('interview-search-changed', () => enhanceCards(true));
 
   let scheduled = false;
   const observer = new MutationObserver(() => {
