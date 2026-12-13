@@ -7,8 +7,7 @@ or rotated by this CLI, so command-line use cannot disturb the browser's session
 
 AivisSpeech returns WAV audio. This launcher converts that WAV data in memory with
 ffmpeg and writes compact mono MP3 files by default, so no intermediate WAV files are
-saved to disk. Generated MP3 files can optionally be uploaded to the user's private
-Supabase Storage folder.
+saved to disk. Website recordings are written to private R2 and registered in Supabase.
 """
 
 from __future__ import annotations
@@ -35,6 +34,8 @@ STORAGE_KEY = f"sb-{PROJECT_REF}-auth-token"
 DEFAULT_SESSION_FILE = Path("~/.config/interview-questions/supabase-session.json").expanduser()
 DEFAULT_MP3_BITRATE = os.environ.get("AIVIS_MP3_BITRATE", "96k")
 DEFAULT_STORAGE_BUCKET = "interview-audio"
+R2_BUCKET = "interview-questions-audio"
+AUDIO_WORKER = "https://interview-questions-audio.kai987.workers.dev"
 SESSION_FILE = DEFAULT_SESSION_FILE
 
 
@@ -304,6 +305,34 @@ def passwordless_get_supabase_token(url: str, key: str, access_token: str | None
     return token
 
 
+def upload_r2_mp3(object_path: str, data: bytes, access_token: str) -> None:
+    # The local operator writes via Wrangler. The browser Worker stays read-only.
+    owner, _, relative = object_path.partition("/")
+    if (owner != jwt_subject(access_token)
+            or not re.fullmatch(r"[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}", owner)
+            or not re.fullmatch(r"[A-Za-z0-9_-]+/q[1-9]\d*-[a-f0-9]{64}-[a-f0-9]{64}\.mp3", relative)
+            or not relative.endswith("-" + hashlib.sha256(data).hexdigest() + ".mp3")):
+        raise core.CliError("Invalid R2 owner, recording path or MP3 digest.")
+
+    executable = shutil.which("wrangler")
+    command = [executable] if executable else ["npx", "--offline", "--yes", "wrangler@4.171.0"]
+    try:
+        subprocess.run(
+            [*command, "r2", "object", "put", f"{R2_BUCKET}/{object_path}", "--remote", "--pipe",
+             "--content-type", "audio/mpeg", "--cache-control", "private, no-store"],
+            input=data, capture_output=True, check=True, timeout=180,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise core.CliError("R2 upload failed. Check Wrangler login and the selected Cloudflare account.") from exc
+    # Exercise the same signed-in read path used by the site before publishing metadata.
+    downloaded = core.http_request(
+        f"{AUDIO_WORKER}/audio/{relative}", headers={"Authorization": f"Bearer {access_token}"},
+        timeout=90, expect_json=False,
+    )
+    if downloaded != data:
+        raise core.CliError("R2 read-back differs from the local MP3. No metadata was registered.")
+
+
 def upload_mp3(
     *,
     supabase_url: str,
@@ -313,13 +342,17 @@ def upload_mp3(
     object_path: str,
     file_path: Path,
     expected_sha256: str | None = None,
+    combined: bool = True,
 ) -> None:
-    encoded_path = "/".join(quote(part, safe="") for part in object_path.split("/"))
-    url = f"{supabase_url.rstrip('/')}/storage/v1/object/{quote(bucket, safe='')}/{encoded_path}"
     data = file_path.read_bytes()
     digest = hashlib.sha256(data).hexdigest()
     if expected_sha256 and digest != expected_sha256:
         raise core.CliError(f"Audio changed before upload: {file_path.name}. Generate it again before uploading.")
+    if combined and supabase_url.rstrip("/") == f"https://{PROJECT_REF}.supabase.co" and bucket == DEFAULT_STORAGE_BUCKET:
+        return upload_r2_mp3(object_path, data, access_token)
+    # Auxiliary split-mode exports and custom Supabase projects retain their own destinations.
+    encoded_path = "/".join(quote(part, safe="") for part in object_path.split("/"))
+    url = f"{supabase_url.rstrip('/')}/storage/v1/object/{quote(bucket, safe='')}/{encoded_path}"
     request = core.Request(
         url,
         data=data,
@@ -467,7 +500,9 @@ def upload_local_audio(
         raise core.CliError("No verified MP3 matches the current answers and upload filters. Generate audio first.")
     if durations_changed:
         core.save_manifest(manifest_path, manifest)
-    print(f"Storage bucket: {bucket}")
+    website_audio = (args.supabase_url.rstrip("/") == f"https://{PROJECT_REF}.supabase.co"
+                     and bucket == DEFAULT_STORAGE_BUCKET and args.mode == "combined")
+    print(f"Storage bucket: {R2_BUCKET if website_audio else bucket}")
     print(f"Upload files: {len(entries)}")
     uploaded = 0
     registrations: dict[int, dict[str, Any]] = {}
@@ -486,6 +521,7 @@ def upload_local_audio(
             object_path=object_path,
             file_path=file_path,
             expected_sha256=metadata["audio_sha256"],
+            combined=args.mode == "combined",
         )
         if args.mode == "combined" and bucket == DEFAULT_STORAGE_BUCKET:
             by_variant = registrations.setdefault(int(row["id"]), {})
@@ -510,7 +546,7 @@ def launcher_parser() -> argparse.ArgumentParser:
     parser.add_argument("--import-session", action="store_true")
     parser.add_argument("--ssl-info", action="store_true")
     parser.add_argument("--mp3-bitrate", default=DEFAULT_MP3_BITRATE)
-    parser.add_argument("--upload", action="store_true", help="Upload generated MP3 files to private Supabase Storage.")
+    parser.add_argument("--upload", action="store_true", help="Upload website MP3s to private R2 and register in Supabase.")
     parser.add_argument("--upload-only", action="store_true", help="Upload existing MP3 files without running AivisSpeech.")
     parser.add_argument("--storage-bucket", default=DEFAULT_STORAGE_BUCKET)
     parser.add_argument(

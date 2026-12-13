@@ -6,7 +6,7 @@
   const AUDIO_BUCKET = 'interview-audio';
   const AUDIO_WORKER = 'https://interview-questions-audio.kai987.workers.dev';
   // Only choose between the two fixed origins. Never take a token destination from a URL.
-  const useR2 = new URLSearchParams(location.search).get('audio') === 'r2';
+  const useR2 = new URLSearchParams(location.search).get('audio') !== 'supabase';
   const AUDIO_LOAD_TIMEOUT_MS = 15000;
   const MAX_CACHED_RECORDINGS = 8;
 

@@ -1,6 +1,6 @@
 # Local AivisSpeech audio generation
 
-This repository includes a local CLI for generating compact MP3 interview-practice audio with AivisSpeech and optionally uploading it to private Supabase Storage.
+This repository includes a local CLI for generating compact MP3s with AivisSpeech. The production website uses private Cloudflare R2 for recordings and Supabase for authentication, answers and audio metadata.
 
 Generated audio may contain private interview answers, so `local-audio/` is excluded by `.gitignore` and must not be committed to the public repository.
 
@@ -11,14 +11,14 @@ The website now uses this order when you press `音声で練習`:
 ```text
 local development: local-audio/<set-slug>/q<ID>-<source-hash>.mp3
         ↓ if missing
-logged-in user: private Supabase Storage interview-audio/<user-id>/<set-slug>/q<ID>-<source-hash>.mp3
-        ↓ if missing
-browser speechSynthesis fallback
+logged-in user: read-only Worker → private R2 object under the verified user's ID
+        ↓ if unavailable
+retry or explicitly choose browser speech
 ```
 
 Local audio is attempted on localhost / 127.0.0.1 / 0.0.0.0 / .local hosts. Serve the repository with `python3 scripts/serve_local.py --port 8000` so its Jekyll headers are expanded correctly.
 
-## One-time passwordless session import
+## Supabase session import
 
 Open the logged-in Interview Questions site in Chrome, then DevTools → Console:
 
@@ -70,10 +70,12 @@ python3 scripts/generate_aivis_audio.py \
   --upload
 ```
 
-Objects are uploaded to the private bucket path:
+For website uploads, sign in to the Cloudflare account that owns the private bucket. Use an installed Wrangler or run `npx wrangler@4.171.0 login` once to cache the CLI and authorize it. Confirm the account with `npx wrangler@4.171.0 whoami`. If you have multiple accounts, set `CLOUDFLARE_ACCOUNT_ID` in your local shell. The uploader uses Wrangler with `--remote`, then reads the bytes through the authenticated Worker before registering metadata. A failed check stops publication.
+
+New website recordings use this private R2 path:
 
 ```text
-interview-audio/<your-user-id>/<set-slug>/q<ID>-<source-hash>.mp3
+interview-questions-audio/<your-user-id>/<set-slug>/q<ID>-<source-hash>-<audio-sha256>.mp3
 ```
 
 ## Upload existing files only
@@ -103,7 +105,7 @@ Auxiliary `split`, `question`, and `answer` modes keep their original filenames 
 
 ## Privacy
 
-Keep `local-audio/` gitignored. Online audio belongs in the private `interview-audio` Supabase Storage bucket, where RLS limits access to the authenticated user's UUID folder.
+Keep `local-audio/` gitignored. Keep R2 public access disabled. The Worker accepts only signed-in reads and derives the user folder from the verified Supabase token. Existing migrated objects keep their original paths. The site can still read the retained Supabase copies with `?audio=supabase`. This option covers recordings present at migration time. Custom Supabase projects, custom storage buckets and auxiliary exports still use Supabase Storage.
 
 ## Answer revision verification
 

@@ -49,7 +49,9 @@
 | `interview_questions` | 質問、中国語訳、カテゴリ、表示順 |
 | `interview_private_content` | 個人向け回答、キーワード、タグ、回答版、音声メタデータ |
 | `interview_user_state` | 重点、練習済み、習熟度、自分の回答、練習日時 |
-| Supabase Storage | 本人限定のMP3録音（`interview-audio`バケット） |
+| Cloudflare R2 | 本人限定のMP3録音（非公開の`interview-questions-audio`バケット） |
+| Cloudflare Workers | Supabaseの署名付きトークンを検証し、本人の録音だけを配信 |
+| Supabase Storage | 移行前の録音を一時保管（`interview-audio`バケット） |
 | AivisSpeech・FFmpeg | ローカルでの音声合成とMP3変換・時長測定 |
 | Playwright・Node.js・Python | 表示、操作、保存、音声関連処理の回帰テスト |
 
@@ -91,10 +93,11 @@ python3 scripts/serve_local.py --port 8000
 
 フォーク先で独立して運用する場合は、次の設定が必要です。
 
-1. 空のSupabaseプロジェクトに[`supabase/schema.sql`](supabase/schema.sql)を適用し、題庫・質問・個人回答・学習状態のテーブルとRLSを用意します。録音を使う場合は非公開の`interview-audio`バケットも設定します。
+1. 空のSupabaseプロジェクトに[`supabase/schema.sql`](supabase/schema.sql)を適用し、題庫・質問・個人回答・学習状態のテーブルとRLSを用意します。
 2. `bootstrap.js`と`audio-player.js`のプロジェクトURL・publishable keyなどの接続設定を、自分の環境に合わせます。
 3. `index.html`のContent Security Policyにある接続先と、Supabase Authの許可リダイレクト先を合わせます。
-4. 題庫・質問・回答を登録し、公開・非公開それぞれのアクセスを確認します。
+4. 録音を利用する場合は、非公開のR2バケットと専用Workerを用意します。`workers/audio/`の発行元・許可オリジン・バケット名と、プレイヤー、CSP、アップロード用スクリプトの接続先を自分の環境にそろえます。Supabase Authの署名方式はES256です。
+5. 題庫・質問・回答を登録し、公開・非公開それぞれのアクセスを確認します。
 
 フロントエンドの接続設定はソース内に定義されており、`.env`から自動で読み込む構成ではありません。ブラウザにはpublishable keyを使用し、`service_role`などの秘密鍵を含めないでください。
 
@@ -106,7 +109,8 @@ SMTPと日本語メールテンプレートの独立運用、データ移行と�
 
 録音は、選択中の回答と一致するものを優先して再生します。
 
-- ローカル開発では`local-audio/<set-slug>/`を確認し、利用できなければログイン中のアカウントで非公開Storageへ接続します。
+- ローカル開発では`local-audio/<set-slug>/`を先に確認します。オンラインでは読み取り専用のWorkerが署名、有効期限、発行元、対象者を検証し、本人のIDを使ってR2から取得します。
+- 移行時点の録音を確認する場合は、サイトのURLに`?audio=supabase`を付けます。新しい録音はR2のみに保存されます。認証やハッシュの検証に失敗しても自動で保存先を切り替えません。
 - 質問と回答の本文ハッシュを確認し、音声ファイルのSHA-256が登録されている場合は再生時に照合します。
 - 「結論・標準・深掘り」はそれぞれの録音と実測時長を持ち、同じ本文の版は録音を共用できます。
 - MP3の時長は生成・アップロード時に測定して保存します。録音未登録・本文変更後の旧録音には`--:--`を表示します。
@@ -153,7 +157,7 @@ npm run test:e2e
 
 | コマンド | 検査対象 |
 | --- | --- |
-| `npm test` | 未同期キュー、データ移行、模擬面接の進行保存 |
+| `npm test` | 未同期キュー、データ移行、模擬面接の進行保存、Workerの認証・アクセス制御 |
 | `npm run test:python` | 音声の時長測定、回答版、アップロード用メタデータ |
 | `npm run test:e2e` | PC・スマートフォン表示、認証、検索、練習、保存、音声操作 |
 
@@ -164,6 +168,8 @@ npm run test:e2e
 ## 公開方法
 
 GitHub Pagesは`main`ブランチのルートから、GitHub標準のJekyllパイプラインで公開します。`index.html`と`bootstrap.js`のfront matterを維持してください。
+
+音声のWorkerは別途デプロイします。`npm ci`と`npm test`の後、対象のCloudflareアカウントを確認し、`npx wrangler@4.171.0 deploy --config workers/audio/wrangler.toml`を実行します。R2の公開URLは無効のままにします。
 
 CSS・JavaScriptのURLにはビルド時のコミットSHAが付き、動的importにも同じ値を使用します。手動でバージョン番号を上げる必要はありません。詳細は[アセットキャッシュの更新方式](CACHE_BUSTING.md)を参照してください。
 

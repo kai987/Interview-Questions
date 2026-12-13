@@ -364,7 +364,7 @@ test('private R2 playback checks the selected MP3, preserves seeking and fails c
     const short = req.url().includes(recordings.short.audio_text_hash);
     await route.fulfill({ contentType: 'audio/wav', body: makeAudioFixture(mode === 'wrong' ? 1 : short ? 8 : 20) });
   });
-  await app.open({ audioSource: 'r2' });
+  await app.open();
   await page.locator('#q-1 > summary').click();
   const button = page.locator('#q-1 [data-speech-id]');
   const seek = page.locator('#q-1 .audio-seek');
