@@ -229,8 +229,8 @@ export const test = base.extend({
       return route.continue();
     });
     await use({
-      async open({ questionCount = 12, firstQuestionId = 1, title = 'テスト企業｜面接練習｜Interview Questions' } = {}) {
-        await page.goto('/');
+      async open({ audioSource, questionCount = 12, firstQuestionId = 1, title = 'テスト企業｜面接練習｜Interview Questions' } = {}) {
+        await page.goto(audioSource ? '/?audio=' + encodeURIComponent(audioSource) : '/');
         await expect(page.locator(`#q-${firstQuestionId} .training-workbench`)).toBeAttached();
         await expect(page.locator('.sync-banner')).toBeAttached();
         await expect(page).toHaveTitle(title);

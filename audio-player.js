@@ -4,6 +4,9 @@
   const SUPABASE_PROJECT_REF = 'qxekaaxgsugcneeumjzi';
   const SESSION_STORAGE_KEY = `sb-${SUPABASE_PROJECT_REF}-auth-token`;
   const AUDIO_BUCKET = 'interview-audio';
+  const AUDIO_WORKER = 'https://interview-questions-audio.kai987.workers.dev';
+  // Only choose between the two fixed origins. Never take a token destination from a URL.
+  const useR2 = new URLSearchParams(location.search).get('audio') === 'r2';
   const AUDIO_LOAD_TIMEOUT_MS = 15000;
   const MAX_CACHED_RECORDINGS = 8;
 
@@ -316,7 +319,7 @@
     if (!accessToken) throw new AudioLoadError('auth');
 
     const slug = activeSetSlug();
-    if (!slug) throw new AudioLoadError('missing');
+    if (!/^[A-Za-z0-9_-]+$/.test(slug)) throw new AudioLoadError('missing');
     const userId = String(session?.user?.id || jwtSubject(accessToken) || '').trim();
     if (!userId) throw new AudioLoadError('auth');
 
@@ -328,18 +331,22 @@
     const cached = cachedRecording(cacheKey);
     if (cached) return cached;
 
-    const encodedPath = objectPath.split('/').map(part => encodeURIComponent(part)).join('/');
-    const url = `${SUPABASE_URL}/storage/v1/object/authenticated/${AUDIO_BUCKET}/${encodedPath}`;
+    const remoteName = recording.objectPath ? immutablePath.split('/').at(-1) : filename;
+    const path = `${slug}/${encodeURIComponent(remoteName)}`;
+    const url = useR2
+      ? `${AUDIO_WORKER}/audio/${path}`
+      : `${SUPABASE_URL}/storage/v1/object/authenticated/${AUDIO_BUCKET}/${encodeURIComponent(userId)}/${path}`;
+    const headers = { Authorization: `Bearer ${accessToken}` };
+    if (!useR2) headers.apikey = SUPABASE_PUBLISHABLE_KEY;
 
     try {
       const response = await fetch(url, {
         method: 'GET',
         cache: 'no-store',
         signal,
-        headers: {
-          apikey: SUPABASE_PUBLISHABLE_KEY,
-          Authorization: `Bearer ${accessToken}`
-        }
+        credentials: 'omit',
+        redirect: 'error',
+        headers
       });
 
       if (response.status === 401 || response.status === 403) throw new AudioLoadError('auth');

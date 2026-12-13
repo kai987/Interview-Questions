@@ -135,7 +135,7 @@ test('variant playback can fall back to the authenticated versioned storage obje
       access_token: 'synthetic-e2e-token', user: { id: 'e2e-synthetic-user' }
     }));
   });
-  await app.open();
+  await app.open({ audioSource: 'supabase' });
   await page.locator('#q-1 > summary').click();
   await page.locator('#q-1 [data-answer-length="short"]').click();
   await expect(page.locator('#q-1 .audio-source-note')).toHaveText('00:00 / 00:08');
@@ -201,7 +201,7 @@ test('immutable audio path is used only for its matching owner, set, question an
       access_token: 'synthetic-e2e-token', user: { id: 'e2e-synthetic-user' }
     }));
   });
-  await app.open();
+  await app.open({ audioSource: 'supabase' });
   await page.locator('#q-1 > summary').click();
   await page.locator('#q-1 [data-speech-id]').click();
   await expect(page.locator('#q-1 [data-speech-id]')).toHaveText('停止');
@@ -235,7 +235,7 @@ test('authentication failure is visible and browser speech requires an explicit 
     speechSynthesis.speak = utterance => { window.__chosenSpeech = utterance.text; };
   });
   await page.route('**/storage/v1/object/authenticated/**', route => route.fulfill({ status: 401, json: { error: 'Expired token' } }));
-  await app.open();
+  await app.open({ audioSource: 'supabase' });
   await page.locator('#q-1 > summary').click();
   await page.locator('#q-1 [data-speech-id]').click();
   await expect(page.locator('#q-1 .audio-feedback')).toContainText('ログイン状態');
@@ -339,4 +339,55 @@ test('recent recordings stay reusable while the oldest object URL is released', 
   expect(app.audioRequests).toBe(10);
   await page.evaluate(() => window.InterviewAudioPlayer.clearCache());
   expect(await page.evaluate(() => new Set(window.__qa.revoked).size)).toBe(10);
+});
+
+test('private R2 playback checks the selected MP3, preserves seeking and fails closed', async ({ page, app, context }) => {
+  const recordings = registerVariants(app);
+  app.rejectLocalAudio();
+  app.allowWarning('Failed to load resource');
+  const full = recordings.full;
+  const file = 'q1-' + full.audio_text_hash + '-' + full.audio_sha256 + '.mp3';
+  full.object_path = 'e2e-synthetic-user/e2e-fixture/' + file;
+  app.setPrivateContent(1, { audio_variants: recordings });
+  await context.addInitScript(() => {
+    localStorage.setItem('sb-qxekaaxgsugcneeumjzi-auth-token', JSON.stringify({
+      access_token: 'synthetic-e2e-token', user: { id: 'e2e-synthetic-user' }
+    }));
+  });
+  const calls = [];
+  let mode = 'ok';
+  await page.route('https://interview-questions-audio.kai987.workers.dev/audio/**', async route => {
+    const req = route.request();
+    const headers = await req.allHeaders();
+    calls.push([new URL(req.url()).pathname, headers.authorization, headers.apikey]);
+    if (mode === 'expired') return route.fulfill({ status: 401, body: '' });
+    const short = req.url().includes(recordings.short.audio_text_hash);
+    await route.fulfill({ contentType: 'audio/wav', body: makeAudioFixture(mode === 'wrong' ? 1 : short ? 8 : 20) });
+  });
+  await app.open({ audioSource: 'r2' });
+  await page.locator('#q-1 > summary').click();
+  const button = page.locator('#q-1 [data-speech-id]');
+  const seek = page.locator('#q-1 .audio-seek');
+  await expect(page.locator('#q-1 .audio-source-note')).toHaveText('00:00 / 00:20');
+  expect(calls).toEqual([]);
+  await button.click();
+  await expect(button).toHaveText('停止');
+  expect(calls[0]).toEqual(['/audio/e2e-fixture/' + file, 'Bearer synthetic-e2e-token', undefined]);
+  await button.click();
+  await expect(button).toHaveText('再開');
+  await seek.fill('4');
+  await button.click();
+  await expect.poll(() => page.evaluate(() => window.__qa.audio[0].currentTime)).toBeGreaterThan(4);
+  await page.locator('#q-1 [data-answer-length="short"]').click();
+  mode = 'wrong';
+  await button.click();
+  await expect(page.locator('#q-1 .audio-feedback')).toContainText('録音を確認できません');
+  mode = 'expired';
+  await button.click();
+  await expect(page.locator('#q-1 .audio-feedback')).toContainText('ログイン状態');
+  mode = 'ok';
+  await button.click();
+  await expect(button).toHaveText('停止');
+  expect(calls.at(-1)[0]).toBe('/audio/e2e-fixture/q1-' + recordings.short.audio_text_hash + '.mp3');
+  expect(app.audioPaths.filter(path => path.includes('/storage/'))).toHaveLength(0);
 });

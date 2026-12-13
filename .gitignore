@@ -15,5 +15,9 @@ __pycache__/
 # Browser test dependencies
 node_modules/
 
+# Local Cloudflare development state
+.wrangler/
+.dev.vars*
+
 # Rust offline auditor build output
 /tools/interview-audio-audit/target/

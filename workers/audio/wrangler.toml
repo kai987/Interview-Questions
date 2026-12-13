@@ -1,0 +1,12 @@
+name = "interview-questions-audio"
+main = "index.js"
+compatibility_date = "2026-12-01"
+workers_dev = true
+preview_urls = false
+
+[observability]
+enabled = false
+
+[[r2_buckets]]
+binding = "AUDIO"
+bucket_name = "interview-questions-audio"
