@@ -7,7 +7,8 @@ or rotated by this CLI, so command-line use cannot disturb the browser's session
 
 AivisSpeech returns WAV audio. This launcher converts that WAV data in memory with
 ffmpeg and writes compact mono MP3 files by default, so no intermediate WAV files are
-saved to disk. Website recordings are written to private R2 and registered in Supabase.
+saved to disk. All project recordings go to private R2. Only combined recordings
+are registered as website playback variants in Supabase.
 """
 
 from __future__ import annotations
@@ -25,7 +26,7 @@ import sys
 import time
 from pathlib import Path
 from typing import Any
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 import _generate_aivis_audio_core as core
 
@@ -305,6 +306,17 @@ def passwordless_get_supabase_token(url: str, key: str, access_token: str | None
     return token
 
 
+def uses_r2(supabase_url: str, bucket: str) -> bool:
+    """Keep this project's audio on R2, including callers using the old bucket name."""
+    if urlsplit(supabase_url).hostname == f"{PROJECT_REF}.supabase.co":
+        if bucket not in (DEFAULT_STORAGE_BUCKET, R2_BUCKET):
+            raise core.CliError(f"This project only uploads audio to the private R2 bucket {R2_BUCKET}.")
+        return True
+    if bucket == R2_BUCKET:
+        raise core.CliError("Cannot use this project's R2 bucket with another Supabase project.")
+    return False
+
+
 def upload_r2_mp3(object_path: str, data: bytes, access_token: str) -> None:
     # The local operator writes via Wrangler. The browser Worker stays read-only.
     owner, _, relative = object_path.partition("/")
@@ -342,15 +354,14 @@ def upload_mp3(
     object_path: str,
     file_path: Path,
     expected_sha256: str | None = None,
-    combined: bool = True,
 ) -> None:
     data = file_path.read_bytes()
     digest = hashlib.sha256(data).hexdigest()
     if expected_sha256 and digest != expected_sha256:
         raise core.CliError(f"Audio changed before upload: {file_path.name}. Generate it again before uploading.")
-    if combined and supabase_url.rstrip("/") == f"https://{PROJECT_REF}.supabase.co" and bucket == DEFAULT_STORAGE_BUCKET:
+    if uses_r2(supabase_url, bucket):
         return upload_r2_mp3(object_path, data, access_token)
-    # Auxiliary split-mode exports and custom Supabase projects retain their own destinations.
+    # Keep independent installations separate from this project's private R2 bucket.
     encoded_path = "/".join(quote(part, safe="") for part in object_path.split("/"))
     url = f"{supabase_url.rstrip('/')}/storage/v1/object/{quote(bucket, safe='')}/{encoded_path}"
     request = core.Request(
@@ -450,6 +461,7 @@ def upload_local_audio(
     core.validate_set_slug(args.set_slug)
     if getattr(args, "input_json", None):
         raise core.CliError("Upload requires authenticated live data, not --input-json.")
+    r2 = uses_r2(args.supabase_url, bucket)
     variant = core.selected_answer_variant(args)
 
     user_id = jwt_subject(access_token)
@@ -500,9 +512,7 @@ def upload_local_audio(
         raise core.CliError("No verified MP3 matches the current answers and upload filters. Generate audio first.")
     if durations_changed:
         core.save_manifest(manifest_path, manifest)
-    website_audio = (args.supabase_url.rstrip("/") == f"https://{PROJECT_REF}.supabase.co"
-                     and bucket == DEFAULT_STORAGE_BUCKET and args.mode == "combined")
-    print(f"Storage bucket: {R2_BUCKET if website_audio else bucket}")
+    print(f"Storage bucket: {R2_BUCKET if r2 else bucket}")
     print(f"Upload files: {len(entries)}")
     uploaded = 0
     registrations: dict[int, dict[str, Any]] = {}
@@ -510,7 +520,13 @@ def upload_local_audio(
         file_path = set_dir / filename
         # Text identity and byte identity are separate: changing a voice must not
         # replace an object still referenced by the live page.
-        remote_name = f"{Path(versioned).stem}-{metadata['audio_sha256']}.mp3"
+        stem = Path(versioned).stem
+        if r2 and args.mode != "combined":
+            # Auxiliary files share a manifest source hash. Hash the individual
+            # script (including its spoken label) for the Worker's versioned path.
+            part_hash = hashlib.sha256(target["text"].encode("utf-8")).hexdigest()
+            stem = f"q{row['id']}-{part_hash}"
+        remote_name = f"{stem}-{metadata['audio_sha256']}.mp3"
         object_path = f"{user_id}/{args.set_slug}/{remote_name}"
         print(f"UPLOAD {filename} -> {object_path}")
         upload_mp3(
@@ -521,9 +537,8 @@ def upload_local_audio(
             object_path=object_path,
             file_path=file_path,
             expected_sha256=metadata["audio_sha256"],
-            combined=args.mode == "combined",
         )
-        if args.mode == "combined" and bucket == DEFAULT_STORAGE_BUCKET:
+        if args.mode == "combined" and (r2 or bucket == DEFAULT_STORAGE_BUCKET):
             by_variant = registrations.setdefault(int(row["id"]), {})
             # Equal-text variants share this immutable object. Move every alias
             # together when a new voice or encoding changes its byte identity.
@@ -546,9 +561,10 @@ def launcher_parser() -> argparse.ArgumentParser:
     parser.add_argument("--import-session", action="store_true")
     parser.add_argument("--ssl-info", action="store_true")
     parser.add_argument("--mp3-bitrate", default=DEFAULT_MP3_BITRATE)
-    parser.add_argument("--upload", action="store_true", help="Upload website MP3s to private R2 and register in Supabase.")
+    parser.add_argument("--upload", action="store_true", help="Upload all project recording modes to private R2.")
     parser.add_argument("--upload-only", action="store_true", help="Upload existing MP3 files without running AivisSpeech.")
-    parser.add_argument("--storage-bucket", default=DEFAULT_STORAGE_BUCKET)
+    parser.add_argument("--storage-bucket", default=DEFAULT_STORAGE_BUCKET,
+                        help=f"Project uploads use {R2_BUCKET} on R2. The former bucket name is an alias.")
     parser.add_argument(
         "--session-file",
         default=os.environ.get("INTERVIEW_SUPABASE_SESSION_FILE", str(DEFAULT_SESSION_FILE)),

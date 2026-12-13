@@ -70,9 +70,11 @@ python3 scripts/generate_aivis_audio.py \
   --upload
 ```
 
-For website uploads, sign in to the Cloudflare account that owns the private bucket. Use an installed Wrangler or run `npx wrangler@4.171.0 login` once to cache the CLI and authorize it. Confirm the account with `npx wrangler@4.171.0 whoami`. If you have multiple accounts, set `CLOUDFLARE_ACCOUNT_ID` in your local shell. The uploader uses Wrangler with `--remote`, then reads the bytes through the authenticated Worker before registering metadata. A failed check stops publication.
+All four recording modes use the private R2 bucket `interview-questions-audio` for both `--upload` and `--upload-only`. The old `--storage-bucket interview-audio` argument is an alias for this R2 bucket. Other bucket names are rejected for this project. An R2 error stops the upload without falling back to Supabase Storage.
 
-New website recordings use this private R2 path:
+Sign in to the Cloudflare account that owns the private bucket. Use an installed Wrangler or run `npx wrangler@4.171.0 login` once to cache the CLI and authorize it. Confirm the account with `npx wrangler@4.171.0 whoami`. If you have multiple accounts, set `CLOUDFLARE_ACCOUNT_ID` in your local shell. The uploader uses Wrangler with `--remote`, then reads the bytes through the authenticated Worker before registering metadata. A failed check stops publication.
+
+New recordings use this private R2 path:
 
 ```text
 interview-questions-audio/<your-user-id>/<set-slug>/q<ID>-<source-hash>-<audio-sha256>.mp3
@@ -101,11 +103,11 @@ python3 scripts/generate_aivis_audio.py \
 --overwrite           regenerate unchanged files
 ```
 
-Auxiliary `split`, `question`, and `answer` modes keep their original filenames and accept only the full variant. They do not register website playback metadata.
+Auxiliary `split`, `question`, and `answer` modes keep their original local filenames and accept only the full variant. Their R2 paths use the SHA-256 of each part’s UTF-8 script, including its spoken label, as the source hash. This lets separate and split exports of the same part share a key when the audio bytes match. Only combined recordings update website playback metadata.
 
 ## Privacy
 
-Keep `local-audio/` gitignored. Keep R2 public access disabled. The Worker accepts only signed-in reads and derives the user folder from the verified Supabase token. Existing migrated objects keep their original paths. Online playback always uses R2, even on older links with `?audio=supabase`. Back up the R2 bucket together with the corresponding Supabase metadata. Custom Supabase projects, custom storage buckets and auxiliary exports still use Supabase Storage.
+Keep `local-audio/` gitignored. Keep R2 public access disabled. The Worker accepts only signed-in reads and derives the user folder from the verified Supabase token. Existing migrated objects keep their original paths. Online playback always uses R2, even on older links with `?audio=supabase`. Back up the R2 bucket together with the corresponding Supabase metadata. Auxiliary exports have no website references, so check them separately before cleanup. Independent installations using a different Supabase project retain their own storage settings.
 
 ## Answer revision verification
 
