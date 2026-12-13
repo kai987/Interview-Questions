@@ -1,12 +1,7 @@
 (() => {
-  const SUPABASE_URL = 'https://qxekaaxgsugcneeumjzi.supabase.co';
-  const SUPABASE_PUBLISHABLE_KEY = 'sb_publishable_9jUDxgO6K0VTOVFkkbaNQg_YPVzFuvJ';
   const SUPABASE_PROJECT_REF = 'qxekaaxgsugcneeumjzi';
   const SESSION_STORAGE_KEY = `sb-${SUPABASE_PROJECT_REF}-auth-token`;
-  const AUDIO_BUCKET = 'interview-audio';
   const AUDIO_WORKER = 'https://interview-questions-audio.kai987.workers.dev';
-  // Only choose between the two fixed origins. Never take a token destination from a URL.
-  const useR2 = new URLSearchParams(location.search).get('audio') !== 'supabase';
   const AUDIO_LOAD_TIMEOUT_MS = 15000;
   const MAX_CACHED_RECORDINGS = 8;
 
@@ -323,21 +318,16 @@
     const userId = String(session?.user?.id || jwtSubject(accessToken) || '').trim();
     if (!userId) throw new AudioLoadError('auth');
 
-    const filename = recordingFilename(item, recording);
-    const immutablePath = `${userId}/${slug}/q${Number(item.id)}-${recording.hash}-${recording.bytes}.mp3`;
+    const immutableName = `q${Number(item.id)}-${recording.hash}-${recording.bytes}.mp3`;
+    const immutablePath = `${userId}/${slug}/${immutableName}`;
     if (recording.objectPath != null && recording.objectPath !== immutablePath) throw new AudioLoadError('integrity');
-    const objectPath = recording.objectPath || `${userId}/${slug}/${filename}`;
+    const filename = recording.objectPath ? immutableName : recordingFilename(item, recording);
+    const objectPath = `${userId}/${slug}/${filename}`;
     const cacheKey = objectPath + ':' + (recording.bytes || recording.hash);
     const cached = cachedRecording(cacheKey);
     if (cached) return cached;
 
-    const remoteName = recording.objectPath ? immutablePath.split('/').at(-1) : filename;
-    const path = `${slug}/${encodeURIComponent(remoteName)}`;
-    const url = useR2
-      ? `${AUDIO_WORKER}/audio/${path}`
-      : `${SUPABASE_URL}/storage/v1/object/authenticated/${AUDIO_BUCKET}/${encodeURIComponent(userId)}/${path}`;
-    const headers = { Authorization: `Bearer ${accessToken}` };
-    if (!useR2) headers.apikey = SUPABASE_PUBLISHABLE_KEY;
+    const url = `${AUDIO_WORKER}/audio/${slug}/${encodeURIComponent(filename)}`;
 
     try {
       const response = await fetch(url, {
@@ -346,7 +336,7 @@
         signal,
         credentials: 'omit',
         redirect: 'error',
-        headers
+        headers: { Authorization: `Bearer ${accessToken}` }
       });
 
       if (response.status === 401 || response.status === 403) throw new AudioLoadError('auth');

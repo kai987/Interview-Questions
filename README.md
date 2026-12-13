@@ -51,7 +51,6 @@
 | `interview_user_state` | 重点、練習済み、習熟度、自分の回答、練習日時 |
 | Cloudflare R2 | 本人限定のMP3録音（非公開の`interview-questions-audio`バケット） |
 | Cloudflare Workers | Supabaseの署名付きトークンを検証し、本人の録音だけを配信 |
-| Supabase Storage | 移行前の録音を一時保管（`interview-audio`バケット） |
 | AivisSpeech・FFmpeg | ローカルでの音声合成とMP3変換・時長測定 |
 | Playwright・Node.js・Python | 表示、操作、保存、音声関連処理の回帰テスト |
 
@@ -94,7 +93,7 @@ python3 scripts/serve_local.py --port 8000
 フォーク先で独立して運用する場合は、次の設定が必要です。
 
 1. 空のSupabaseプロジェクトに[`supabase/schema.sql`](supabase/schema.sql)を適用し、題庫・質問・個人回答・学習状態のテーブルとRLSを用意します。
-2. `bootstrap.js`と`audio-player.js`のプロジェクトURL・publishable keyなどの接続設定を、自分の環境に合わせます。
+2. `bootstrap.js`のプロジェクトURL・publishable keyと`audio-player.js`のプロジェクト参照ID・WorkerのURLを、自分の環境に合わせます。
 3. `index.html`のContent Security Policyにある接続先と、Supabase Authの許可リダイレクト先を合わせます。
 4. 録音を利用する場合は、非公開のR2バケットと専用Workerを用意します。`workers/audio/`の発行元・許可オリジン・バケット名と、プレイヤー、CSP、アップロード用スクリプトの接続先を自分の環境にそろえます。Supabase Authの署名方式はES256です。
 5. 題庫・質問・回答を登録し、公開・非公開それぞれのアクセスを確認します。
@@ -110,7 +109,7 @@ SMTPと日本語メールテンプレートの独立運用、データ移行と�
 録音は、選択中の回答と一致するものを優先して再生します。
 
 - ローカル開発では`local-audio/<set-slug>/`を先に確認します。オンラインでは読み取り専用のWorkerが署名、有効期限、発行元、対象者を検証し、本人のIDを使ってR2から取得します。
-- 移行時点の録音を確認する場合は、サイトのURLに`?audio=supabase`を付けます。新しい録音はR2のみに保存されます。認証やハッシュの検証に失敗しても自動で保存先を切り替えません。
+- オンライン再生にはR2を使用します。旧URLの`?audio=supabase`は無視されます。録音をバックアップする際はR2のファイルとSupabaseの音声メタデータをセットで保存してください。
 - 質問と回答の本文ハッシュを確認し、音声ファイルのSHA-256が登録されている場合は再生時に照合します。
 - 「結論・標準・深掘り」はそれぞれの録音と実測時長を持ち、同じ本文の版は録音を共用できます。
 - MP3の時長は生成・アップロード時に測定して保存します。録音未登録・本文変更後の旧録音には`--:--`を表示します。

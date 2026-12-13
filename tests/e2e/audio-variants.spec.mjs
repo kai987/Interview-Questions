@@ -127,7 +127,7 @@ test('legacy audio without a stored duration is measured only after Play', async
   expect(app.audioPaths).toEqual(['/local-audio/e2e-fixture/q1.mp3']);
 });
 
-test('variant playback can fall back to the authenticated versioned storage object', async ({ page, app, context }) => {
+test('retired Supabase links play the authenticated R2 variant after a local miss', async ({ page, app, context }) => {
   const recordings = registerVariants(app);
   app.rejectLocalAudio();
   await context.addInitScript(() => {
@@ -142,7 +142,7 @@ test('variant playback can fall back to the authenticated versioned storage obje
   expect(app.audioRequests).toBe(0);
   await page.locator('#q-1 [data-speech-id]').click();
   await expect(page.locator('#q-1 [data-speech-id]')).toHaveText('停止');
-  expect(app.audioPaths.at(-1)).toBe(`/storage/v1/object/authenticated/interview-audio/e2e-synthetic-user/e2e-fixture/q1-${recordings.short.audio_text_hash}.mp3`);
+  expect(app.audioPaths.at(-1)).toBe(`/audio/e2e-fixture/q1-${recordings.short.audio_text_hash}.mp3`);
   await expect.poll(() => page.evaluate(() => window.__qa.audio[0].duration)).toBe(8);
 });
 
@@ -201,11 +201,11 @@ test('immutable audio path is used only for its matching owner, set, question an
       access_token: 'synthetic-e2e-token', user: { id: 'e2e-synthetic-user' }
     }));
   });
-  await app.open({ audioSource: 'supabase' });
+  await app.open();
   await page.locator('#q-1 > summary').click();
   await page.locator('#q-1 [data-speech-id]').click();
   await expect(page.locator('#q-1 [data-speech-id]')).toHaveText('停止');
-  expect(app.audioPaths.at(-1)).toBe(`/storage/v1/object/authenticated/interview-audio/${recording.object_path}`);
+  expect(app.audioPaths.at(-1)).toBe(`/audio/e2e-fixture/${recording.object_path.split('/').at(-1)}`);
   const successfulRequests = app.audioRequests;
   for (const invalid of [recording.object_path.replace('e2e-synthetic-user/', 'another-owner/'),
     recording.object_path.replace('/e2e-fixture/', '/another-set/'), recording.object_path.replace('/q1-', '/q2-'),
@@ -220,7 +220,7 @@ test('immutable audio path is used only for its matching owner, set, question an
     await expect(page.locator('#q-1 .audio-feedback')).toContainText('録音を確認できません');
   }
   // Each invalid entry may try verified local audio, but none requests another remote path.
-  expect(app.audioPaths.filter(path => path.includes('/storage/'))).toHaveLength(1);
+  expect(app.audioPaths.filter(path => path.startsWith('/audio/'))).toHaveLength(1);
   expect(app.audioRequests).toBe(successfulRequests + 6);
 });
 
@@ -234,8 +234,8 @@ test('authentication failure is visible and browser speech requires an explicit 
     }));
     speechSynthesis.speak = utterance => { window.__chosenSpeech = utterance.text; };
   });
-  await page.route('**/storage/v1/object/authenticated/**', route => route.fulfill({ status: 401, json: { error: 'Expired token' } }));
-  await app.open({ audioSource: 'supabase' });
+  await page.route('https://interview-questions-audio.kai987.workers.dev/audio/**', route => route.fulfill({ status: 401, json: { error: 'Expired token' } }));
+  await app.open();
   await page.locator('#q-1 > summary').click();
   await page.locator('#q-1 [data-speech-id]').click();
   await expect(page.locator('#q-1 .audio-feedback')).toContainText('ログイン状態');

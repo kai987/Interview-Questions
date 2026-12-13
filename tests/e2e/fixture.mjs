@@ -155,8 +155,8 @@ export const test = base.extend({
       if (url.hostname === 'cdn.jsdelivr.net' && url.pathname.startsWith('/npm/@supabase/supabase-js@')) {
         return route.fulfill({ contentType: 'application/javascript', body: sdk });
       }
-      if (url.hostname === 'qxekaaxgsugcneeumjzi.supabase.co'
-        && url.pathname.startsWith('/storage/v1/object/authenticated/interview-audio/e2e-synthetic-user/e2e-fixture/')) {
+      if (url.origin === 'https://interview-questions-audio.kai987.workers.dev'
+        && url.pathname.startsWith('/audio/e2e-fixture/')) {
         audioRequests += 1;
         audioPaths.push(url.pathname);
         return route.fulfill({ contentType: 'audio/wav', body: audioFiles.get(url.pathname.split('/').at(-1)) || audio });

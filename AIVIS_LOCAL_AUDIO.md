@@ -105,7 +105,7 @@ Auxiliary `split`, `question`, and `answer` modes keep their original filenames 
 
 ## Privacy
 
-Keep `local-audio/` gitignored. Keep R2 public access disabled. The Worker accepts only signed-in reads and derives the user folder from the verified Supabase token. Existing migrated objects keep their original paths. The site can still read the retained Supabase copies with `?audio=supabase`. This option covers recordings present at migration time. Custom Supabase projects, custom storage buckets and auxiliary exports still use Supabase Storage.
+Keep `local-audio/` gitignored. Keep R2 public access disabled. The Worker accepts only signed-in reads and derives the user folder from the verified Supabase token. Existing migrated objects keep their original paths. Online playback always uses R2, even on older links with `?audio=supabase`. Back up the R2 bucket together with the corresponding Supabase metadata. Custom Supabase projects, custom storage buckets and auxiliary exports still use Supabase Storage.
 
 ## Answer revision verification
 
